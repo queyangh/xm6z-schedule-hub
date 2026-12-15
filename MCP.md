@@ -39,6 +39,16 @@
 > 💡 **环境变量配置**：
 > - `XM6Z_DEFAULT_TEACHER`：默认教师姓名（配置后问“我的课表 / 有没有提到我的通知 / 下周和我有关的会”无需反复报姓名）。
 > - `XM6Z_WATCH_KEYWORDS`（可选）：额外关注词（逗号分隔，如 `"培训,通用技术,党员,工会"`），会与系统自动识别的校区/年级/学科/班主任/段长身份自动合并匹配！
+> - `XM6Z_GOOGLE_TOKEN_FILE`（可选）：原生 Google Calendar 后端的 OAuth `authorized_user` 凭据路径，默认 `data/google_token.json`（已加入 `.gitignore`）。
+> - `XM6Z_CALENDAR_MAP_FILE`（可选）：Google 日历中文名映射文件路径，默认 `data/calendar_map.json`（格式如 `{"上课": {"id": "...@group.calendar.google.com"}, "primary": {"id": "primary"}}`）。
+> - `XM6Z_DEFAULT_CALENDAR`（可选）：未指定日历名/ID 时默认写入的 Google 日历（支持中文名或完整 ID，默认 `"primary"`）。
+
+### 日历后端自动检测与原生 Google Calendar 支持
+`detect_calendar_backends` / `add_event_to_calendar` / `sync_upcoming_to_calendar` 按以下优先级选择日历后端：
+1. **Google 日历（CLI 模式）**：若系统 `PATH` 中已安装并登录外部 `gcalendar` CLI，优先调用它（`via: "cli"`）。
+2. **Google 日历（内置原生 REST 模式，零外部依赖）**：在 Linux / Docker / Hermes 容器等无 `gcalendar` CLI 环境中，只要配置了 `data/google_token.json`（或 `XM6Z_GOOGLE_TOKEN_FILE`），即直接用 Python 标准库调用 Google Calendar v3 REST API（`via: "native"`），自动使用 `refresh_token` 续期并写回 token 文件、按日去重、写入 `Asia/Shanghai` 时区与提前 30 分钟弹窗提醒；网络或鉴权失败时优雅返回 `errors` 并保留 `.ics` 兜底。
+3. **macOS Apple 日历**：在 macOS 本机无 Google 后端时，自动写入 `Calendar.app`。
+4. **通用 `.ics` + Google 日历一键添加链接**：任何环境下都会生成标准 `.ics` 文件与快捷导入链接作为兜底。
 
 ---
 

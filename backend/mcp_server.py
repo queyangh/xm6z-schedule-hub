@@ -1075,7 +1075,7 @@ def sync_notice_archive(
 
 @mcp.tool()
 def detect_calendar_backends() -> dict[str, Any]:
-    """检测当前环境可用的日历写入接口（Google Calendar CLI 登录状态与日历列表、macOS Apple 日历、通用 .ics 导出）。"""
+    """检测当前环境可用的日历写入接口（Google Calendar CLI / 原生 OAuth REST 后端、macOS Apple 日历、通用 .ics 导出）。"""
     return _detect_calendar_backends()
 
 
@@ -1098,12 +1098,12 @@ def add_event_to_calendar(
         location: 地点（如 "东渡校区高一17班"）。
         description: 备注说明。
         target: 写入目标："auto"（优先 Google 日历，其次 Apple 日历，兜底 .ics）| "google" | "apple" | "ics"；留空读取个人档案偏好。
-        calendar_name: Apple 日历名称（默认读取个人档案或 "学校日程"）。
+        calendar_name: 日历名称（Google 日历支持 calendar_map.json 中文名映射，Apple 日历默认为 "学校日程"）。
     """
     prof = load_teacher_profile()
     chosen_target = target or prof.get("preferred_calendar") or "auto"
-    cal_name = calendar_name or prof.get("apple_calendar_name") or "学校日程"
-    gcal_id = prof.get("google_calendar_id") or "primary"
+    cal_name = calendar_name.strip() if calendar_name else (prof.get("apple_calendar_name") or "" if chosen_target == "apple" else "")
+    gcal_id = prof.get("google_calendar_id") or ""
     return add_events_to_calendar(
         events=[
             {
@@ -1161,8 +1161,8 @@ def sync_upcoming_to_calendar(
     res = add_events_to_calendar(
         events=events,
         target=chosen_target,
-        calendar_name=prof.get("apple_calendar_name") or "学校日程",
-        google_calendar_id=prof.get("google_calendar_id") or "primary",
+        calendar_name=prof.get("apple_calendar_name") or "" if chosen_target == "apple" else "",
+        google_calendar_id=prof.get("google_calendar_id") or "",
         ics_prefix=f"xm6z_{name}",
     )
     return {

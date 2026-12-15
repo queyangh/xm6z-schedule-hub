@@ -20,6 +20,8 @@ data/.notice_text_cache.json
 data/.notice_monitor_state.json
 data/.teacher_profile.json
 data/.notice_archive.db*
+data/google_token.json
+data/calendar_map.json
 data/exports/
 data/archive/
 data/timetables/*.xls
