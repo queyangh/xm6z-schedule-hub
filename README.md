@@ -31,7 +31,7 @@
 ### macOS / Linux
 
 ```bash
-git clone <你的仓库地址>
+git clone https://gitee.com/queyangh/xm6z-schedule-hub.git
 cd xm6z-schedule-hub
 chmod +x start.sh
 ./start.sh
