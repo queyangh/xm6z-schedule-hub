@@ -10,3 +10,19 @@ services:
     volumes:
       # Persist timetables, bell schedules, invigilations, auto-sync state & login session
       - ./data:/app/data
+
+  # Optional Streamable-HTTP MCP server for Hermes Agent / remote MCP clients
+  # Start with: docker compose --profile mcp up -d
+  xm6z-mcp:
+    build: .
+    container_name: xm6z-mcp
+    profiles: ["mcp"]
+    restart: unless-stopped
+    command: ["python", "-m", "backend.mcp_server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8061"]
+    ports:
+      - "8061:8061"
+    environment:
+      - TZ=Asia/Shanghai
+      - XM6Z_DEFAULT_TEACHER=${XM6Z_DEFAULT_TEACHER:-}
+    volumes:
+      - ./data:/app/data
