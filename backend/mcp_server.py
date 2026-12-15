@@ -27,8 +27,20 @@ except ImportError:  # Compatibility fallback for mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 
 from backend.services.auto_sync import auto_sync_engine
+from backend.services.calendar_sync import (
+    add_events_to_calendar,
+    collect_upcoming_events_for_teacher,
+    detect_calendar_backends as _detect_calendar_backends,
+)
+from backend.services.notice_archive import notice_archive
 from backend.services.notice_monitor import notice_monitor
 from backend.services.store import BELLS_DIR, DATA_DIR, INVIGILATIONS_DIR, TIMETABLES_DIR, store
+from backend.services.substitute_planner import suggest_substitute_plan as _plan_swap
+from backend.services.teacher_profile import (
+    get_enriched_profile,
+    load_teacher_profile,
+    save_teacher_profile,
+)
 from backend.services.topeti_client import SESSION_FILE, portal_session
 
 WEEKDAY_CN = {1: "星期一", 2: "星期二", 3: "星期三", 4: "星期四", 5: "星期五", 6: "星期六", 7: "星期日"}
@@ -48,9 +60,46 @@ mcp = MCPServer(
 
 _last_data_sig: tuple[tuple[str, float], ...] = ()
 _last_session_mtime: float = 0.0
+_last_keepalive_ts: float = 0.0
+_last_keepalive_warning: str = ""
 
 
-def _ensure_fresh_state() -> None:
+def _keepalive_portal_session() -> str:
+    """Silently refresh portal accesstoken if logged in and >10 min since last refresh."""
+    global _last_keepalive_ts, _last_keepalive_warning
+    import time
+
+    if not portal_session.is_logged_in():
+        _last_keepalive_warning = "学校平台尚未登录或登录态已失效，请打开 Web 页面（http://127.0.0.1:8060）重新登录一次。"
+        return _last_keepalive_warning
+
+    now_ts = time.time()
+    # Check both in-memory throttle and persisted last_refreshed_at
+    should_refresh = (now_ts - _last_keepalive_ts) >= 600
+    if should_refresh and portal_session.last_refreshed_at:
+        try:
+            dt = datetime.datetime.fromisoformat(portal_session.last_refreshed_at)
+            if (datetime.datetime.now() - dt).total_seconds() < 600:
+                should_refresh = False
+        except Exception:
+            pass
+
+    if should_refresh:
+        _last_keepalive_ts = now_ts
+        try:
+            ok = portal_session.refresh_token()
+            if ok:
+                _last_keepalive_warning = ""
+            else:
+                _last_keepalive_warning = "学校平台会话已失效（code=10001），请打开 Web 页面（http://127.0.0.1:8060）重新登录一次。"
+        except Exception:
+            pass
+    else:
+        _last_keepalive_warning = ""
+    return _last_keepalive_warning
+
+
+def _ensure_fresh_state(keepalive: bool = True) -> None:
     """Reload store / portal session / auto_sync state if files on disk changed (e.g. via Web UI)."""
     global _last_data_sig, _last_session_mtime
 
@@ -73,12 +122,17 @@ def _ensure_fresh_state() -> None:
 
     auto_sync_engine._load_config()
     auto_sync_engine._load_state()
+    if keepalive:
+        _keepalive_portal_session()
 
 
 def _resolve_teacher_name(teacher_name: str) -> str:
     name = (teacher_name or "").strip()
     if name:
         return name
+    saved_name = (load_teacher_profile().get("teacher_name") or "").strip()
+    if saved_name:
+        return saved_name
     env_default = os.environ.get("XM6Z_DEFAULT_TEACHER", "").strip()
     if env_default:
         return env_default
@@ -871,8 +925,11 @@ def check_all_school_alerts(
     if has_weekly and weekly_alert:
         sections.append("【下周工作安排与教研整理】\n" + weekly_alert.get("digest_text", ""))
 
-    if inv_res.get("session_warning") and not sections:
-        sections.append(f"⚠️ {inv_res['session_warning']}")
+    session_warn = inv_res.get("session_warning") or _last_keepalive_warning
+    if session_warn and not sections:
+        sections.append(f"⚠️ {session_warn}")
+    elif session_warn and sections:
+        sections.insert(0, f"⚠️ {session_warn}")
 
     return {
         "teacher": focus,
@@ -881,11 +938,238 @@ def check_all_school_alerts(
         "invigilation_should_notify": bool(inv_res.get("should_notify")),
         "mention_alert_count": len(mention_alerts),
         "has_new_weekly_plan": has_weekly,
-        "session_warning": inv_res.get("session_warning", ""),
+        "session_warning": session_warn,
         "alert_summary": "\n\n".join(sections) if sections else "本次巡检无新增监考、点名/培训通知或新一周工作安排。",
         "invigilation_alerts": inv_res,
         "mention_alerts": mention_alerts,
         "weekly_plan_alert": weekly_alert,
+    }
+
+
+@mcp.resource("xm6z://archive-stats")
+def archive_stats_resource() -> str:
+    """本地 SQLite FTS5 历史通知全文库的统计信息（已索引条数、各栏目分布、时间范围）。"""
+    return json.dumps(notice_archive.stats(), ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def get_my_profile() -> dict[str, Any]:
+    """查看已持久化的个人身份档案（默认教师、所属部门、职务、额外关注关键词、偏好日历，以及从课表自动推断的校区/年段/学科）。"""
+    _ensure_fresh_state(keepalive=False)
+    return get_enriched_profile()
+
+
+@mcp.tool()
+def set_my_profile(
+    teacher_name: str = "",
+    departments: str = "",
+    roles: str = "",
+    watch_keywords: str = "",
+    preferred_calendar: str = "",
+    apple_calendar_name: str = "",
+    google_calendar_id: str = "",
+    append: bool = True,
+) -> dict[str, Any]:
+    """设置并持久化个人身份档案（保存在 data/.teacher_profile.json），用于自动匹配部门会议、培训与默认日历写入。
+
+    Args:
+        teacher_name: 本人姓名（设置后所有工具无需重复传 teacher_name）。
+        departments: 所属行政/教研部门，逗号分隔（如 "教务处,教科室,通用技术教研组"）。
+        roles: 职务/政治面貌/特殊身份，逗号分隔（如 "党员,工会,班主任,段长"）。
+        watch_keywords: 额外关注的通知关键词，逗号分隔（如 "培训,科技节,课题,职称"）。
+        preferred_calendar: 默认日历写入方式："auto"（优先 Google 日历，其次 Apple 日历/ICS）| "google" | "apple" | "ics"。
+        apple_calendar_name: macOS Apple 日历名称（默认 "学校日程"）。
+        google_calendar_id: Google 日历 ID（默认 "primary"）。
+        append: True=在原有部门/职务/关键词基础上追加去重（默认）；False=覆盖替换传入的列表项。
+    """
+    _ensure_fresh_state(keepalive=False)
+    return save_teacher_profile(
+        teacher_name=teacher_name or None,
+        departments=departments if departments != "" else None,
+        roles=roles if roles != "" else None,
+        watch_keywords=watch_keywords if watch_keywords != "" else None,
+        preferred_calendar=preferred_calendar or None,
+        apple_calendar_name=apple_calendar_name or None,
+        google_calendar_id=google_calendar_id or None,
+        append=append,
+    )
+
+
+@mcp.tool()
+def suggest_substitute_plan(
+    teacher_name: str = "",
+    class_label: str = "",
+    weekday: int = 0,
+    period: int = 0,
+    date: str = "",
+    campus: str = "",
+) -> dict[str, Any]:
+    """智能生成「互换调课」与「空堂代课」方案（例如想调某个班哪节课，自动算出找哪位老师、换到周几第几节双方都空堂，并生成可直接发送的沟通话术）。
+
+    Args:
+        teacher_name: 教师姓名（留空自动使用默认教师）。
+        class_label: 班级名称（如 "高一16班"、"高二1班"；若指定了 weekday/period 或 date 撞课记录，可留空自动识别）。
+        weekday: 星期几（1..5，如 4 代表星期四；若传了 date 可留空）。
+        period: 第几节课（1..12，如 5 代表第 5 节）。
+        date: 可选，具体日期 "YYYY-MM-DD"（如 "2026-12-17"）；传入后会自动校对当天监考冲突，若未填 class_label/period 也会自动从当天撞课记录提取。
+        campus: 可选，校区名称（如 "东渡校区"、"同安校区"、"初中部"）。
+    """
+    _ensure_fresh_state(keepalive=False)
+    name = _resolve_teacher_name(teacher_name)
+    if not name:
+        return {"ok": False, "error": "请提供 teacher_name，或先通过 set_my_profile 设置默认教师。"}
+    return _plan_swap(
+        teacher_name=name,
+        class_label=class_label,
+        weekday=weekday,
+        period=period,
+        target_date=date,
+        campus=campus,
+    )
+
+
+@mcp.tool()
+def search_notice_archive(
+    query: str = "",
+    widget: str = "",
+    author: str = "",
+    days: int = 0,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """在本地 SQLite FTS5 全文索引库中毫秒级检索历史校园通知及 Word/Excel/PDF 附件全文（跨月/跨学期检索，速度 <50ms）。
+
+    Args:
+        query: 搜索关键词（如姓名、活动名 "科技节"、文件关键词 "职称"、"课题"、"通用技术"；支持空格分隔多词）。
+        widget: 可选，限定栏目名（如 "最新通知"、"一周安排"、"德育公告"）。
+        author: 可选，限定发布人（如 "吴晨强"、"陈俣"）。
+        days: 可选，仅检索最近 N 天（0=不限时间，检索全部历史归档）。
+        limit: 最多返回条数（默认 20）。
+    """
+    _ensure_fresh_state(keepalive=False)
+    res = notice_archive.search(query=query, widget=widget, author=author, days=days, limit=limit)
+    if res.get("ok") and res.get("total_indexed", 0) == 0:
+        res["hint"] = "本地历史索引库尚未建立，可先调用 sync_notice_archive(pages_per_widget=3) 建立全文索引。"
+    return res
+
+
+@mcp.tool()
+def sync_notice_archive(
+    pages_per_widget: int = 3,
+    include_attachments: bool = True,
+) -> dict[str, Any]:
+    """从学校平台批量拉取历史通知与附件并增量写入本地 SQLite FTS5 全文索引库，供后续毫秒级检索。
+
+    Args:
+        pages_per_widget: 每个栏目拉取的页数（每页 25 条，默认 3 页即每个栏目约 75 条，6 大栏目合计约 450 条；最大 10 页）。
+        include_attachments: 是否同时解析并索引 .xlsx/.xls/.docx/.doc/.pdf 附件全文（默认 True）。
+    """
+    _ensure_fresh_state(keepalive=True)
+    res = notice_monitor.sync_archive(
+        pages_per_widget=pages_per_widget,
+        include_attachments=include_attachments,
+    )
+    if _last_keepalive_warning:
+        res["session_warning"] = _last_keepalive_warning
+    return res
+
+
+@mcp.tool()
+def detect_calendar_backends() -> dict[str, Any]:
+    """检测当前环境可用的日历写入接口（Google Calendar CLI 登录状态与日历列表、macOS Apple 日历、通用 .ics 导出）。"""
+    return _detect_calendar_backends()
+
+
+@mcp.tool()
+def add_event_to_calendar(
+    title: str,
+    start_time: str,
+    end_time: str = "",
+    location: str = "",
+    description: str = "",
+    target: str = "",
+    calendar_name: str = "",
+) -> dict[str, Any]:
+    """将单条培训、会议或监考日程直接写入日历（支持 Google 日历、macOS Apple 日历，以及通用 .ics + Google 一键添加链接）。
+
+    Args:
+        title: 日程标题（如 "[监考] 数学期中考试" 或 "[教研] 高中英语教研活动"）。
+        start_time: 开始时间（格式 "YYYY-MM-DD HH:MM"，如 "2026-12-18 09:00"）。
+        end_time: 结束时间（格式 "YYYY-MM-DD HH:MM"；留空默认开始后 60 分钟）。
+        location: 地点（如 "东渡校区高一17班"）。
+        description: 备注说明。
+        target: 写入目标："auto"（优先 Google 日历，其次 Apple 日历，兜底 .ics）| "google" | "apple" | "ics"；留空读取个人档案偏好。
+        calendar_name: Apple 日历名称（默认读取个人档案或 "学校日程"）。
+    """
+    prof = load_teacher_profile()
+    chosen_target = target or prof.get("preferred_calendar") or "auto"
+    cal_name = calendar_name or prof.get("apple_calendar_name") or "学校日程"
+    gcal_id = prof.get("google_calendar_id") or "primary"
+    return add_events_to_calendar(
+        events=[
+            {
+                "title": title,
+                "start": start_time,
+                "end": end_time,
+                "location": location,
+                "description": description,
+            }
+        ],
+        target=chosen_target,
+        calendar_name=cal_name,
+        google_calendar_id=gcal_id,
+    )
+
+
+@mcp.tool()
+def sync_upcoming_to_calendar(
+    teacher_name: str = "",
+    days_ahead: int = 14,
+    include_invigilations: bool = True,
+    include_weekly_plan: bool = True,
+    target: str = "",
+) -> dict[str, Any]:
+    """自动收集某位老师未来 N 天内的监考安排与最新《周工作安排》相关会议/教研，批量去重写入日历。
+
+    Args:
+        teacher_name: 教师姓名（留空自动使用默认教师）。
+        days_ahead: 同步未来多少天内的日程（默认 14 天）。
+        include_invigilations: 是否包含即将到来的监考（默认 True）。
+        include_weekly_plan: 是否包含本周/下周工作安排中与本人相关的会议（默认 True）。
+        target: "auto" | "google" | "apple" | "ics"（留空读取个人档案偏好）。
+    """
+    _ensure_fresh_state(keepalive=True)
+    name = _resolve_teacher_name(teacher_name)
+    if not name:
+        return {"ok": False, "error": "请提供 teacher_name，或先通过 set_my_profile 设置默认教师。"}
+
+    events = collect_upcoming_events_for_teacher(
+        teacher_name=name,
+        days_ahead=days_ahead,
+        include_invigilations=include_invigilations,
+        include_weekly_plan=include_weekly_plan,
+    )
+    if not events:
+        return {
+            "ok": True,
+            "teacher": name,
+            "collected_count": 0,
+            "message": f"未来 {days_ahead} 天内暂无新的监考或工作安排会议需要写入日历。",
+        }
+
+    prof = load_teacher_profile()
+    chosen_target = target or prof.get("preferred_calendar") or "auto"
+    res = add_events_to_calendar(
+        events=events,
+        target=chosen_target,
+        calendar_name=prof.get("apple_calendar_name") or "学校日程",
+        google_calendar_id=prof.get("google_calendar_id") or "primary",
+        ics_prefix=f"xm6z_{name}",
+    )
+    return {
+        "teacher": name,
+        "collected_count": len(events),
+        "events_preview": [{"title": e["title"], "start": e["start"], "location": e["location"]} for e in events],
+        **res,
     }
 
 

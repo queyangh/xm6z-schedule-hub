@@ -18,6 +18,9 @@ data/.auto_sync_config.json
 data/.auto_sync_state.json
 data/.notice_text_cache.json
 data/.notice_monitor_state.json
+data/.teacher_profile.json
+data/.notice_archive.db*
+data/exports/
 data/archive/
 data/timetables/*.xls
 data/timetables/*.xlsx

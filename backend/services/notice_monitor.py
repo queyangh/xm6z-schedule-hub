@@ -20,7 +20,9 @@ from typing import Any
 
 from backend.parsers.doc_extractor import extract_attachment_text, is_readable_attachment
 from backend.parsers.workbook import load_workbook_sheets
+from backend.services.notice_archive import notice_archive
 from backend.services.store import DATA_DIR, store
+from backend.services.teacher_profile import load_teacher_profile
 from backend.services.topeti_client import portal_session
 
 TEXT_CACHE_FILE = DATA_DIR / ".notice_text_cache.json"
@@ -81,11 +83,25 @@ def build_teacher_profile_tags(teacher_name: str, extra_keywords: str = "") -> d
             if alias not in subj_keywords:
                 subj_keywords.append(alias)
 
-    custom_kws = [
-        k.strip()
-        for k in re.split(r"[,，、;\s]+", extra_keywords or "")
-        if k.strip() and len(k.strip()) >= 2
-    ]
+    saved_prof = load_teacher_profile()
+    saved_kws: list[str] = []
+    if not teacher_name or teacher_name.strip() == saved_prof.get("teacher_name", ""):
+        saved_kws = (
+            (saved_prof.get("departments") or [])
+            + (saved_prof.get("roles") or [])
+            + (saved_prof.get("watch_keywords") or [])
+        )
+
+    custom_kws = list(
+        dict.fromkeys(
+            saved_kws
+            + [
+                k.strip()
+                for k in re.split(r"[,，、;\s]+", extra_keywords or "")
+                if k.strip() and len(k.strip()) >= 2
+            ]
+        )
+    )
 
     return {
         "name": teacher_name.strip(),
@@ -608,6 +624,7 @@ class NoticeMonitor:
         attachments_scanned = 0
         seen_ids: set[str] = set()
         matches: list[dict[str, Any]] = []
+        archive_batch: list[dict[str, Any]] = []
 
         for w in target_widgets:
             try:
@@ -665,6 +682,7 @@ class NoticeMonitor:
 
                 # 4. Scan readable attachments (.xlsx/.xls/.docx/.doc/.pdf)
                 matched_attachments: list[dict[str, Any]] = []
+                all_att_texts: list[str] = []
                 if include_attachments:
                     for att in n.get("attachments") or []:
                         if not is_readable_attachment(att["name"]):
@@ -673,6 +691,7 @@ class NoticeMonitor:
                         att_txt = self.get_attachment_text(att["path"], att["name"])
                         if not att_txt:
                             continue
+                        all_att_texts.append(f"【附件:{att['name']}】\n{att_txt}")
 
                         att_hits: list[str] = []
                         if name and name in att_txt:
@@ -688,6 +707,14 @@ class NoticeMonitor:
 
                         if att_hits:
                             matched_attachments.append({"filename": att["name"], "snippets": att_hits})
+
+                archive_batch.append(
+                    {
+                        **n,
+                        "widget": w["name"],
+                        "attachments_text": "\n\n".join(all_att_texts),
+                    }
+                )
 
                 if match_level != "other":
                     matches.append(
@@ -708,6 +735,11 @@ class NoticeMonitor:
                     )
 
         self._save_cache()
+        if archive_batch:
+            try:
+                notice_archive.upsert_many(archive_batch)
+            except Exception:
+                pass
 
         prio = {"direct_mention": 0, "keyword_match": 1, "role_match": 2, "all_staff": 3}
         matches.sort(key=lambda m: (prio.get(m["match_level"], 9), -(int(m.get("approvingId") or 0))))
@@ -803,6 +835,69 @@ class NoticeMonitor:
             "mention_alerts": mention_alerts,
             "has_new_weekly_plan": weekly_alert is not None,
             "weekly_plan_alert": weekly_alert,
+        }
+
+    def sync_archive(
+        self,
+        pages_per_widget: int = 3,
+        include_attachments: bool = True,
+        widget_names: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Backfill historical notices & attachments across widgets into SQLite FTS5."""
+        if not portal_session.is_logged_in():
+            return {"ok": False, "error": "尚未登录学校平台，请先在网页端（http://127.0.0.1:8060）登录学校账号。"}
+
+        target_widgets = self._resolve_widgets(widget_names)
+        batch: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        pages = max(1, min(int(pages_per_widget), 10))
+        att_count = 0
+
+        for w in target_widgets:
+            for p in range(1, pages + 1):
+                try:
+                    res = portal_session.query_notices(
+                        curpage=p,
+                        pagesize=25,
+                        filter_mode="all",
+                        appid=w["appid"],
+                        inquire=w.get("inquire", 4),
+                    )
+                except Exception:
+                    break
+                items = res.get("notices") or []
+                if not items:
+                    break
+                for n in items:
+                    aid = str(n.get("approvingId") or "")
+                    if aid and aid in seen_ids:
+                        continue
+                    if aid:
+                        seen_ids.add(aid)
+                    att_texts: list[str] = []
+                    if include_attachments:
+                        for att in n.get("attachments") or []:
+                            if not is_readable_attachment(att["name"]):
+                                continue
+                            att_count += 1
+                            txt = self.get_attachment_text(att["path"], att["name"])
+                            if txt:
+                                att_texts.append(f"【附件:{att['name']}】\n{txt}")
+                    batch.append(
+                        {
+                            **n,
+                            "widget": w["name"],
+                            "attachments_text": "\n\n".join(att_texts),
+                        }
+                    )
+
+        self._save_cache()
+        indexed = notice_archive.upsert_many(batch)
+        return {
+            "ok": True,
+            "synced_notices": indexed,
+            "attachments_processed": att_count,
+            "archive_stats": notice_archive.stats(),
         }
 
 
