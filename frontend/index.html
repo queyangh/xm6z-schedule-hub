@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>厦门六中 · 教师课表与监考查询</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand" id="brandHome" title="返回首页">
+        <div class="brand-mark">六中</div>
+        <div class="brand-text">
+          <div class="brand-title">厦门六中 · 教务日程查询</div>
+          <div class="brand-sub">2026–2027学年第一学期 · 东渡 / 同安 / 初中部</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-view="teacher" role="tab">
+          <span class="tab-dot"></span>教师查询
+        </button>
+        <button class="nav-tab" data-view="exams" role="tab">
+          监考总览 <span class="nav-badge" id="navExamBadge">0</span>
+        </button>
+        <button class="nav-tab" data-view="classes" role="tab">
+          班级课表
+        </button>
+        <button class="nav-tab" data-view="sync" role="tab">
+          平台同步与导入
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="sync-live-pill" id="topbarSyncPill" title="点击查看自动监听状态与日志">
+          <span class="live-dot" id="topbarLiveDot"></span>
+          <span id="topbarSyncLabel">自动同步</span>
+        </button>
+        <button class="btn-pinned hidden" id="pinnedTeacherBtn" title="快速打开我收藏的课表">
+          <span class="star-icon">★</span>
+          <span id="pinnedTeacherLabel">我的课表</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== VIEW 1: TEACHER QUERY ==================== -->
+    <section id="view-teacher" class="view active">
+      <div class="hero-card no-print">
+        <div class="hero-top">
+          <div>
+            <h1 class="hero-title">查课表、查监考，一步到位</h1>
+            <p class="hero-desc">
+              已汇总东渡校区、同安校区与初中部学期主课表、作息时间及各期月考/期中监考表，支持跨年段撞课提醒与日历导出。
+            </p>
+          </div>
+          <div class="hero-stats" id="heroStats">
+            <div class="stat-pill"><strong id="statTeachers">--</strong><span>位教师</span></div>
+            <div class="stat-pill"><strong id="statClasses">--</strong><span>个班级</span></div>
+            <div class="stat-pill stat-pill-accent"><strong id="statUpcoming">--</strong><span>场近期考试</span></div>
+          </div>
+        </div>
+
+        <div class="search-shell">
+          <div class="search-input-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              id="teacherSearchInput"
+              class="search-input"
+              placeholder="输入教师姓名、学科（如：语文、数学、化学）或班级（如：高二1班）..."
+              autocomplete="off"
+            />
+            <button class="search-clear hidden" id="searchClearBtn" aria-label="清除搜索">×</button>
+          </div>
+
+          <div class="campus-filter" id="teacherCampusFilter">
+            <button class="chip active" data-campus="全部">全部校区</button>
+            <button class="chip" data-campus="东渡校区">东渡校区</button>
+            <button class="chip" data-campus="同安校区">同安校区</button>
+            <button class="chip" data-campus="初中部">初中部</button>
+          </div>
+        </div>
+
+        <div class="quick-bar" id="quickBar">
+          <span class="quick-label">快速体验：</span>
+          <span class="quick-label" style="opacity:0.7">加载中...</span>
+        </div>
+      </div>
+
+      <!-- Search Results Grid (shown when browsing or typing) -->
+      <div id="teacherListPanel" class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title" id="teacherListTitle">教师列表</h2>
+          <span class="panel-meta" id="teacherListMeta"></span>
+        </div>
+        <div class="teacher-grid" id="teacherResultsGrid"></div>
+      </div>
+
+      <!-- Teacher Detail Dashboard -->
+      <div id="teacherDetailPanel" class="hidden">
+        <div class="detail-nav no-print">
+          <button class="btn-ghost" id="backToListBtn">← 返回教师列表</button>
+          <div class="detail-actions">
+            <button class="btn-outline" id="pinCurrentTeacherBtn">☆ 设为我的课表</button>
+            <a class="btn-outline" id="exportIcsBtn" href="#" download>📅 导出监考日历 (.ics)</a>
+            <button class="btn-primary" id="printScheduleBtn">🖨️ 打印课表</button>
+          </div>
+        </div>
+
+        <!-- Profile Header -->
+        <div class="profile-card" id="teacherProfileCard"></div>
+
+        <!-- Invigilation Section -->
+        <div class="section-card" id="teacherInvigilationCard">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">监考与考务安排</h2>
+              <p class="section-sub" id="invigSubtext"></p>
+            </div>
+            <div class="seg-control no-print" id="invigFilterControl">
+              <button class="seg-btn active" data-invig-filter="all">全部记录</button>
+              <button class="seg-btn" data-invig-filter="upcoming">近期/待监考</button>
+            </div>
+          </div>
+          <div id="invigilationList" class="invig-list"></div>
+        </div>
+
+        <!-- Weekly Timetable Section -->
+        <div class="section-card" id="teacherTimetableCard">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">每周教学课表</h2>
+              <p class="section-sub" id="timetableSubtext"></p>
+            </div>
+            <div class="timetable-controls no-print">
+              <div class="seg-control" id="weekModeControl">
+                <button class="seg-btn active" data-week="all">全部周</button>
+                <button class="seg-btn" data-week="odd">仅单周</button>
+                <button class="seg-btn" data-week="even">仅双周</button>
+              </div>
+              <label class="toggle-inline" id="homeroomToggleWrap">
+                <input type="checkbox" id="showHomeroomCheck" checked />
+                <span>显示班会</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="timetable-scroll">
+            <table class="timetable-table" id="teacherTimetableTable"></table>
+          </div>
+
+          <div id="saturdayScheduleWrap" class="saturday-wrap hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: EXAMS OVERVIEW ==================== -->
+    <section id="view-exams" class="view">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">全校监考表总览</h2>
+            <p class="section-sub">点击任意一场考试，可查阅完整监考名单、考场分布、主考与机动监考安排。</p>
+          </div>
+          <div class="campus-filter" id="examCampusFilter">
+            <button class="chip active" data-campus="全部">全部校区</button>
+            <button class="chip" data-campus="东渡校区">东渡校区</button>
+            <button class="chip" data-campus="同安校区">同安校区</button>
+            <button class="chip" data-campus="初中部">初中部</button>
+          </div>
+        </div>
+        <div class="exam-cards-grid" id="examCardsGrid"></div>
+      </div>
+
+      <div class="section-card hidden" id="examDetailCard">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title" id="examDetailTitle">考试明细</h2>
+            <p class="section-sub" id="examDetailNotes"></p>
+          </div>
+          <div class="exam-search-wrap">
+            <input type="text" id="examRecordFilterInput" class="input-sm" placeholder="筛选教师、考场或科目..." />
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="examDetailTable">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>时间</th>
+                <th>科目</th>
+                <th>职责</th>
+                <th>考场/地点</th>
+                <th>科类</th>
+                <th>教师</th>
+              </tr>
+            </thead>
+            <tbody id="examDetailTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: CLASS TIMETABLE LOOKUP ==================== -->
+    <section id="view-classes" class="view">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">班级课表反查（调课助手）</h2>
+            <p class="section-sub">按校区与年级查看任意班级的完整周课表及每节课任课教师，方便协调调课与代课。</p>
+          </div>
+          <div class="class-filters">
+            <select id="classCampusSelect" class="select-sm">
+              <option value="东渡校区">东渡校区</option>
+              <option value="同安校区">同安校区</option>
+              <option value="初中部">初中部</option>
+            </select>
+            <select id="classGradeSelect" class="select-sm"></select>
+            <select id="classPickerSelect" class="select-sm"></select>
+          </div>
+        </div>
+
+        <div id="classHeaderMeta" class="class-meta-bar"></div>
+        <div class="timetable-scroll">
+          <table class="timetable-table" id="classTimetableTable"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: PLATFORM SYNC & DATA MANAGEMENT ==================== -->
+    <section id="view-sync" class="view">
+      <div class="sync-layout">
+        <!-- Left: Live Platform API Sync -->
+        <div class="section-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">直连学校平台登录与自动同步</h2>
+              <p class="section-sub">
+                完整实现 <code>eduxm.topeti.com</code> 登录协议（密码本地 <strong>SHA-1 + 国密 SM2</strong> 加密、全套会话 <code>CookieJar</code> 与 <code>accesstoken</code> 自动托管），登录后无需 F12 即可直接拉取最新通知并一键导入监考表与新学期主课表。
+              </p>
+            </div>
+          </div>
+
+          <!-- Connected Session Banner -->
+          <div id="portalSessionBanner" class="session-banner hidden">
+            <div>
+              <div class="session-banner-title">✅ 已连接学校平台：<span id="sessionUserName">--</span></div>
+              <div class="session-banner-sub" id="sessionMetaInfo">--</div>
+            </div>
+            <button class="btn-outline btn-xs" id="portalLogoutBtn">退出登录</button>
+          </div>
+
+          <!-- Account/Password Login Form -->
+          <div id="portalLoginBox" class="login-box">
+            <div class="form-grid-3">
+              <div class="form-row">
+                <label class="form-label" for="loginAccountType">登录方式</label>
+                <select id="loginAccountType" class="input-full">
+                  <option value="1">学校账号</option>
+                  <option value="3">手机号</option>
+                  <option value="2">身份证号</option>
+                </select>
+              </div>
+              <div class="form-row">
+                <label class="form-label" for="loginUsername">账号 / 手机号</label>
+                <input type="text" id="loginUsername" class="input-full" placeholder="输入学校平台账号" autocomplete="username" />
+              </div>
+              <div class="form-row">
+                <label class="form-label" for="loginPassword">密码</label>
+                <input type="password" id="loginPassword" class="input-full" placeholder="输入密码（仅直连学校官网）" autocomplete="current-password" />
+              </div>
+            </div>
+            <div class="form-actions" style="margin-top:10px">
+              <button class="btn-primary" id="portalLoginBtn">登录学校平台</button>
+              <span class="status-text" id="portalLoginStatus">仅本地直连 https://eduxm.topeti.com，不保存明文密码。</span>
+            </div>
+          </div>
+
+          <!-- Notice Query & Import Panel (shown once logged in) -->
+          <div id="portalQueryBox" class="sync-form hidden" style="margin-top:14px">
+            <!-- Auto-Sync Realtime Monitor Card -->
+            <div class="autosync-card">
+              <div class="autosync-head">
+                <div>
+                  <div class="autosync-title">
+                    <span class="live-dot" id="autoSyncDot"></span>
+                    全自动后台实时监听（自动保活 · 新通知秒级入库）
+                  </div>
+                  <div class="autosync-sub" id="autoSyncMetaText">正在读取监听状态...</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <label class="toggle-inline" style="font-weight:600;color:var(--ink)">
+                    <input type="checkbox" id="autoSyncEnabledCheck" checked />
+                    <span>开启自动监听</span>
+                  </label>
+                  <button class="btn-outline btn-xs" id="runSyncNowBtn">⚡ 立即巡检一次</button>
+                </div>
+              </div>
+
+              <div class="form-grid-3" style="margin-top:10px">
+                <div class="form-row">
+                  <label class="form-label" for="autoSyncIntervalSelect">巡检频率</label>
+                  <select id="autoSyncIntervalSelect" class="input-full">
+                    <option value="60">每 1 分钟（极速监听）</option>
+                    <option value="180">每 3 分钟</option>
+                    <option value="300" selected>每 5 分钟（推荐）</option>
+                    <option value="900">每 15 分钟</option>
+                    <option value="1800">每 30 分钟</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="autoSyncFocusTeacher">重点关注教师（撞课/监考提醒）</label>
+                  <input type="text" id="autoSyncFocusTeacher" class="input-full" placeholder="输入关注教师姓名（如本人姓名）" />
+                </div>
+                <div class="form-row">
+                  <label class="form-label">自动入库规则</label>
+                  <div style="display:flex;flex-direction:column;gap:4px;padding-top:2px;font-size:12px;">
+                    <label class="toggle-inline"><input type="checkbox" id="autoImpInvigCheck" checked /> 自动导入新监考表</label>
+                    <label class="toggle-inline"><input type="checkbox" id="autoImpTtCheck" checked /> 新学期首份主课表自动归档换新</label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-row" style="margin-top:10px">
+                <label class="form-label" for="autoSyncWebhookInput">手机推送 Webhook（可选 · 支持 Bark / 企业微信 / 钉钉 / 飞书机器人）</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <input type="text" id="autoSyncWebhookInput" class="input-full" style="flex:1;min-width:220px" placeholder="如：https://api.day.app/你的BarkKey/ 或企微/钉钉机器人URL" />
+                  <button class="btn-outline btn-xs" id="saveAutoSyncBtn">保存设置</button>
+                  <button class="btn-outline btn-xs" id="testWebhookBtn">测试推送</button>
+                  <button class="btn-outline btn-xs" id="enableDesktopNotifBtn">🔔 开启桌面通知</button>
+                </div>
+              </div>
+
+              <div id="autoSyncLogsWrap" class="autosync-logs"></div>
+            </div>
+
+            <div class="form-grid-2" style="margin-top:6px">
+              <div class="form-row">
+                <label class="form-label" for="portalKeywordInput">手动检索关键词（可选）</label>
+                <input type="text" id="portalKeywordInput" class="input-full" placeholder="如：监考、初中部、课程、吴晨强、刘舜、刘艳" />
+              </div>
+              <div class="form-row">
+                <label class="form-label" for="portalFilterSelect">筛选类型</label>
+                <select id="portalFilterSelect" class="input-full">
+                  <option value="relevant">仅监考表与主课表（自动过滤临时调课）</option>
+                  <option value="invigilation">仅监考表</option>
+                  <option value="timetable">仅主课程表与作息表</option>
+                  <option value="all">显示全部通知</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button class="btn-primary" id="fetchNoticesBtn">手动拉取学校平台通知</button>
+              <button class="btn-outline hidden" id="importAllNewBtn">🆕 一键导入全部新文件</button>
+              <span class="status-text" id="portalSyncStatus"></span>
+            </div>
+            <div id="portalNoticesResult" class="portal-notices-list hidden"></div>
+          </div>
+
+          <!-- Alternative: Bookmarklet for WeChat / iAM QR Login -->
+          <details class="advanced-sync-details">
+            <summary>备选方式：微信 / iAM 扫码登录用户可使用「站内同步书签」</summary>
+            <div class="bridge-hero" style="margin-top:10px">
+              <div class="bridge-step">
+                <div class="bridge-step-num">1</div>
+                <div>
+                  <div class="bridge-step-title">拖到浏览器书签栏，在已登录的学校页面点一下即可弹出同步浮窗</div>
+                  <div class="bridge-bookmark-row">
+                    <a
+                      id="bookmarkletLink"
+                      class="bookmarklet-pill"
+                      href="javascript:(()=>{const s=document.createElement('script');s.src='http://127.0.0.1:8060/static/portal-sync-bridge.js?t='+Date.now();document.body.appendChild(s)})()"
+                      title="按住鼠标左键拖到浏览器书签栏"
+                    >🔄 同步六中通知</a>
+                    <span class="bridge-drag-hint">← 按住拖进书签栏</span>
+                  </div>
+                </div>
+              </div>
+              <div class="bridge-console-fallback">
+                <div class="howto-title" style="margin-bottom:6px">或在学校平台 F12 控制台粘贴运行：</div>
+                <div class="code-copy-row">
+                  <code id="bridgeLoaderSnippet">(()=>{const s=document.createElement('script');s.src='http://127.0.0.1:8060/static/portal-sync-bridge.js?t='+Date.now();document.body.appendChild(s)})()</code>
+                  <button class="btn-outline btn-xs" id="copyBridgeSnippetBtn">复制命令</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Right: Drag & Drop Manual Upload + Loaded Data Sources -->
+        <div class="sync-side">
+          <div class="section-card">
+            <h2 class="section-title">手动导入 Excel 表格</h2>
+            <p class="section-sub">支持拖拽或选择 <code>.xls</code> / <code>.xlsx</code> 文件，系统会自动识别校区与表格类型并实时更新索引。</p>
+
+            <div class="dropzone" id="excelDropzone">
+              <input type="file" id="excelFileInput" accept=".xls,.xlsx" multiple hidden />
+              <div class="dropzone-icon">📄</div>
+              <div class="dropzone-title">拖拽 Excel 到此处，或点击选择文件</div>
+              <div class="dropzone-hint">支持东渡 / 同安 / 初中部课程表、作息表及各年级监考表</div>
+            </div>
+
+            <div class="upload-opts">
+              <label class="form-label" for="uploadCategorySelect">表格类型：</label>
+              <select id="uploadCategorySelect" class="select-sm">
+                <option value="auto">自动识别（推荐）</option>
+                <option value="invigilation">监考表</option>
+                <option value="timetable">课程表</option>
+                <option value="bell_schedule">作息时间表</option>
+              </select>
+            </div>
+            <div id="uploadStatus" class="status-text"></div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-header">
+              <div>
+                <h2 class="section-title">已加载数据源</h2>
+                <p class="section-sub" id="sourcesMetaText"></p>
+              </div>
+            </div>
+            <div id="sourcesList" class="sources-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

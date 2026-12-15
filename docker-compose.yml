@@ -1,0 +1,12 @@
+services:
+  xm6z-schedule-hub:
+    build: .
+    container_name: xm6z-schedule-hub
+    restart: unless-stopped
+    ports:
+      - "8060:8060"
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      # Persist timetables, bell schedules, invigilations, auto-sync state & login session
+      - ./data:/app/data
