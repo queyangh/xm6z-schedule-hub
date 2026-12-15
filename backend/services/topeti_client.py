@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import hmac
+import html
 import http.cookiejar
 import json
 import os
@@ -771,6 +772,27 @@ def _parse_notice_item(item: dict[str, Any], chosen: dict[str, Any] | None) -> d
             seen_paths.add(a["path"])
             unique_atts.append(a)
 
+    # Extract plain text from rich-text / text fields inside formdata
+    body_parts: list[str] = []
+    for fk, fv in formdata.items():
+        if not isinstance(fv, str) or not fv.strip():
+            continue
+        if fk == "linkedMessage" or fk.endswith("_file") or fk.endswith("_image"):
+            continue
+        if "richText" in fk or "text" in fk.lower() or "内容" in fk or "说明" in fk:
+            txt = re.sub(r"<(style|script)[^>]*>.*?</\1>", "", fv, flags=re.I | re.S)
+            txt = re.sub(r"</t[dh]\s*>", " | ", txt, flags=re.I)
+            txt = re.sub(r"<(br|p|div|li|tr|/p|/div|/li|/tr)[^>]*>", "\n", txt, flags=re.I)
+            txt = re.sub(r"<[^>]+>", "", txt)
+            txt = html.unescape(txt)
+            txt = re.sub(r"[ \t\xa0]+", " ", txt)
+            txt = re.sub(r"\s*\|\s*(\|\s*)+", " | ", txt)
+            txt = re.sub(r"(?m)^\s*\|\s*|\s*\|\s*$", "", txt)
+            txt = re.sub(r"\n{3,}", "\n\n", txt).strip()
+            if txt and txt != title:
+                body_parts.append(txt)
+    body_text = "\n".join(body_parts).strip()
+
     return {
         "approvingId": item.get("approvingId") or approving.get("approvingId") or approving.get("id"),
         "title": title,
@@ -780,6 +802,7 @@ def _parse_notice_item(item: dict[str, Any], chosen: dict[str, Any] | None) -> d
         "ctime": ctime_str,
         "ctime_ms": ctime_ms,
         "category": _classify_notice(title, unique_atts),
+        "body_text": body_text,
         "attachments": unique_atts,
     }
 

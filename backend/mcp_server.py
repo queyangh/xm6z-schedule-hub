@@ -27,6 +27,7 @@ except ImportError:  # Compatibility fallback for mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 
 from backend.services.auto_sync import auto_sync_engine
+from backend.services.notice_monitor import notice_monitor
 from backend.services.store import BELLS_DIR, DATA_DIR, INVIGILATIONS_DIR, TIMETABLES_DIR, store
 from backend.services.topeti_client import SESSION_FILE, portal_session
 
@@ -35,10 +36,13 @@ WEEKDAY_CN = {1: "星期一", 2: "星期二", 3: "星期三", 4: "星期四", 5:
 mcp = MCPServer(
     name="xm6z-schedule-hub",
     instructions=(
-        "厦门六中（东渡校区、同安校区、初中部）教师课表与监考查询 MCP 工具。"
-        "支持查询教师周课表（含单双周与高三周六表）、今日/指定日期日程、跨年段监考与撞课提醒、"
-        "班级课表反查、找空堂代课老师，以及主动同步学校通知平台检测新监考表并发出监考提醒。"
-        "若用户未指定教师姓名且问“我的课表/监考”，可直接传空字符串，系统会自动使用默认配置教师。"
+        "厦门六中（东渡校区、同安校区、初中部）全能教务日程与校园通知监控 MCP 工具。"
+        "支持：\n"
+        "1) 查课表与监考：教师周课表（单双周+高三周六表）、今日/指定日期日程、跨年段监考与撞课提醒、班级课表反查、找空堂代课老师；\n"
+        "2) 全站个人通知扫描（scan_personal_notices）：跨「最新通知 / 一周安排 / 公开课公告 / 德育公告 / 党务公开 / 校务公开」扫描标题、正文及 Word/Excel/PDF 附件，只要出现本人名字、培训、会议或关注词立即提取原文片段；\n"
+        "3) 每周下周工作安排整理（get_weekly_work_plan）：解析每周五/周六发布的《第X周工作安排.xlsx》与《第X周教研活动通知.doc》，列出与本人相关的会议与教研；\n"
+        "4) 定时巡检一站式提醒（check_all_school_alerts）：合并检查新监考表、临近监考、新点名/培训通知与新一期下周工作安排（支持只报未读防打扰）。\n"
+        "若用户未指定教师姓名且问“我的课表/监考/会议/通知”，传空字符串即可自动使用默认教师（XM6Z_DEFAULT_TEACHER）。"
     ),
 )
 
@@ -84,6 +88,12 @@ def _resolve_teacher_name(teacher_name: str) -> str:
     if portal_session.realname:
         return portal_session.realname
     return ""
+
+
+def _resolve_extra_keywords(extra_keywords: str) -> str:
+    env_kws = os.environ.get("XM6Z_WATCH_KEYWORDS", "").strip()
+    parts = [x for x in (extra_keywords.strip(), env_kws) if x]
+    return ",".join(parts)
 
 
 def _parse_date_arg(date_str: str) -> datetime.date:
@@ -172,6 +182,16 @@ def resource_exams() -> str:
     """已加载的全部期中/月考监考表清单。"""
     _ensure_fresh_state()
     return json.dumps(store.exams, ensure_ascii=False, indent=2)
+
+
+@mcp.resource("xm6z://weekly-work-plan")
+def resource_weekly_work_plan() -> str:
+    """最新一期学校《第X周工作安排表》与同步教研活动整理（按默认教师筛选相关性）。"""
+    _ensure_fresh_state()
+    name = _resolve_teacher_name("")
+    kws = _resolve_extra_keywords("")
+    data = notice_monitor.get_weekly_work_plan(teacher_name=name, extra_keywords=kws)
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 # ==================== MCP TOOLS ====================
@@ -717,6 +737,155 @@ def check_invigilation_reminders(
         "imminent_duties": imminent_duties,
         "session_warning": session_warning,
         "reminder_text": "\n".join(lines) if lines else "暂无新增监考通知，未来窗口内也无临近监考。",
+    }
+
+
+@mcp.tool()
+def scan_personal_notices(
+    teacher_name: str = "",
+    extra_keywords: str = "",
+    days: int = 14,
+    include_attachments: bool = True,
+    widgets: str = "最新通知,一周安排,公开课公告,德育公告,党务公开,校务公开",
+) -> dict[str, Any]:
+    """扩大范围扫描学校平台多栏目通知（标题、正文及 Word/Excel/PDF 附件），找出提到本人名字或相关的培训、会议、教研、值班等通知。
+
+    Args:
+        teacher_name: 教师姓名（留空自动使用默认教师 XM6Z_DEFAULT_TEACHER 或登录教师）。
+        extra_keywords: 额外关注关键词（逗号分隔，如 "培训,党员,通用技术,课题,教研"，会自动叠加环境变量 XM6Z_WATCH_KEYWORDS）。
+        days: 回溯最近多少天内的通知（默认 14 天）。
+        include_attachments: 是否深度解析 .xlsx/.xls/.docx/.doc/.pdf 附件全文搜姓名与关键词（默认 True，带本地缓存不会重复下载）。
+        widgets: 要扫描的学校平台栏目名（逗号分隔，默认覆盖 6 大常用栏目）。
+    """
+    _ensure_fresh_state()
+    name = _resolve_teacher_name(teacher_name)
+    kws = _resolve_extra_keywords(extra_keywords)
+    w_list = [x.strip() for x in widgets.replace("，", ",").split(",") if x.strip()]
+    return notice_monitor.scan_personal_notices(
+        teacher_name=name,
+        extra_keywords=kws,
+        days=days,
+        include_attachments=include_attachments,
+        widget_names=w_list or None,
+    )
+
+
+@mcp.tool()
+def get_weekly_work_plan(
+    teacher_name: str = "",
+    extra_keywords: str = "",
+    week_offset: int = 0,
+    include_teaching_research_doc: bool = True,
+) -> dict[str, Any]:
+    """获取并整理每周五/周六发布的《第X周工作安排表》（含学校工作安排、教科室教研活动）及同期《第X周教研活动通知.doc》，自动筛选出与本人相关的会议、教研和全校事项，防止遗漏会议。
+
+    Args:
+        teacher_name: 教师姓名（留空自动使用默认教师；系统会自动结合其校区、年级、学科、班主任/段长/备课组长身份做相关性匹配）。
+        extra_keywords: 额外关注关键词（如 "党员,工会,总务处,教务处"）。
+        week_offset: 0=最新一期（默认，如周五刚发的下周工作安排）；1=上一期；2=上上期。
+        include_teaching_research_doc: 是否一并解析同期发布的《第X周教研活动通知.doc》筛选市/区教研和培训（默认 True）。
+    """
+    _ensure_fresh_state()
+    name = _resolve_teacher_name(teacher_name)
+    kws = _resolve_extra_keywords(extra_keywords)
+    return notice_monitor.get_weekly_work_plan(
+        teacher_name=name,
+        extra_keywords=kws,
+        week_offset=week_offset,
+        include_teaching_research_doc=include_teaching_research_doc,
+    )
+
+
+@mcp.tool()
+def check_all_school_alerts(
+    teacher_name: str = "",
+    extra_keywords: str = "",
+    within_hours: int = 48,
+    days: int = 7,
+    only_unread: bool = True,
+    mark_as_read: bool = True,
+) -> dict[str, Any]:
+    """【Hermes Agent 定时任务首选】一站式全能提醒检查工具，单次调用完成 3 类主动提醒：
+    1. 监考提醒：联网同步新监考表 + 检查未来 `within_hours` 小时内临近监考（含跨年段撞课与领卷地点）；
+    2. 全站个人点名/培训/会议提醒：扫描 6 大栏目的正文及 Word/Excel/PDF 附件，出现本人姓名或关注词立即带原文片段告警；
+    3. 每周工作安排提醒：每周五/周六一旦发布新一期《第X周工作安排》或《教研活动通知》，自动整理出与本人相关的全部会议与教研。
+
+    默认 `only_unread=True` 且自动标记已读，高频轮询不会重复刷屏；当 `should_notify=True` 时直接把 `alert_summary` 推送给用户即可。
+
+    Args:
+        teacher_name: 教师姓名；留空自动使用默认教师。
+        extra_keywords: 额外关注关键词（逗号分隔，自动叠加 XM6Z_WATCH_KEYWORDS）。
+        within_hours: 临近监考提醒窗口（小时，默认 48）。
+        days: 个人通知扫描窗口（天，默认 7）。
+        only_unread: True=仅报告尚未提醒过的新通知/新周安排（默认，防止定时任务重复提醒）；False=全量返回。
+        mark_as_read: 报告后是否记录已读（默认 True）。
+    """
+    _ensure_fresh_state()
+    focus = _resolve_teacher_name(teacher_name)
+    kws = _resolve_extra_keywords(extra_keywords)
+
+    # 1. Invigilation live sync + imminent duties
+    inv_res = check_invigilation_reminders(
+        teacher_name=focus,
+        within_hours=within_hours,
+        auto_sync_first=True,
+    )
+
+    # 2. Broad personal mentions / trainings / meetings + Weekly work plan
+    broad_res = (
+        notice_monitor.check_unread_broad_alerts(
+            teacher_name=focus,
+            extra_keywords=kws,
+            days=days,
+            only_unread=only_unread,
+            mark_as_read=mark_as_read,
+        )
+        if portal_session.is_logged_in()
+        else {"ok": False, "mention_alert_count": 0, "mention_alerts": [], "has_new_weekly_plan": False, "weekly_plan_alert": None}
+    )
+
+    mention_alerts = broad_res.get("mention_alerts") or []
+    weekly_alert = broad_res.get("weekly_plan_alert")
+    has_weekly = bool(broad_res.get("has_new_weekly_plan") and weekly_alert)
+
+    should_notify = bool(inv_res.get("should_notify") or mention_alerts or has_weekly)
+
+    sections: list[str] = []
+    if inv_res.get("should_notify"):
+        sections.append("【监考提醒】\n" + inv_res.get("reminder_text", ""))
+
+    if mention_alerts:
+        m_lines = [f"【校园通知点名 / 相关培训与会议（新增 {len(mention_alerts)} 条）】"]
+        for m in mention_alerts[:8]:
+            lvl = "🔴点名" if m["match_level"] == "direct_mention" else "🟠相关" if m["match_level"] in ("keyword_match", "role_match") else "🔵全员"
+            m_lines.append(
+                f"- {lvl} [{m['widget']}] 《{m['title']}》（{m['author']} · {m['ctime']}）"
+            )
+            m_lines.append(f"  命中原因：{'；'.join(m['match_reasons'][:3])}")
+            for sn in (m.get("body_snippets") or [])[:2]:
+                m_lines.append(f"  正文摘录：{sn}")
+            for ma in (m.get("matched_attachments") or [])[:2]:
+                m_lines.append(f"  附件《{ma['filename']}》摘录：{ma['snippets'][0]}")
+        sections.append("\n".join(m_lines))
+
+    if has_weekly and weekly_alert:
+        sections.append("【下周工作安排与教研整理】\n" + weekly_alert.get("digest_text", ""))
+
+    if inv_res.get("session_warning") and not sections:
+        sections.append(f"⚠️ {inv_res['session_warning']}")
+
+    return {
+        "teacher": focus,
+        "checked_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "should_notify": should_notify,
+        "invigilation_should_notify": bool(inv_res.get("should_notify")),
+        "mention_alert_count": len(mention_alerts),
+        "has_new_weekly_plan": has_weekly,
+        "session_warning": inv_res.get("session_warning", ""),
+        "alert_summary": "\n\n".join(sections) if sections else "本次巡检无新增监考、点名/培训通知或新一周工作安排。",
+        "invigilation_alerts": inv_res,
+        "mention_alerts": mention_alerts,
+        "weekly_plan_alert": weekly_alert,
     }
 
 
