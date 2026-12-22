@@ -190,6 +190,29 @@ async def api_import_contacts(file: UploadFile = File(...)) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"通讯录解析失败：{e}")
 
 
+@app.post("/api/contacts/sync-portal")
+def api_sync_portal_contacts() -> dict[str, Any]:
+    """Sync staff contacts directly from eduxm.topeti.com (/openapi/getuserlist)."""
+    try:
+        items = portal_session.fetch_staff_contacts()
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"拉取学校通讯录失败：{e}")
+
+    res = contacts_store.merge_portal_contacts(items)
+    matched = sum(
+        1
+        for tname in store.teachers.keys()
+        if contacts_store.get(tname).get("phone")
+    )
+    return {
+        **res,
+        "timetable_teachers": len(store.teachers),
+        "timetable_matched": matched,
+    }
+
+
 @app.get("/api/teacher/{name}/invigilations.ics")
 def export_teacher_ics(name: str) -> PlainTextResponse:
     """Export a teacher's invigilation schedule as an .ics iCalendar file with 20-min reminder."""

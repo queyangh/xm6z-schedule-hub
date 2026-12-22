@@ -579,6 +579,93 @@ class TopetiSession:
         with self.opener.open(req, timeout=25) as resp:
             return resp.read()
 
+    def fetch_staff_contacts(
+        self,
+        pagesize: int = 200,
+        max_pages: int = 20,
+        accesstoken: str = "",
+        cookie: str = "",
+    ) -> list[dict[str, str]]:
+        """Fetch staff directory from POST /openapi/getuserlist (usertype=1).
+
+        Privacy: strictly extracts only name, phone, short_phone (tel), and
+        department/org names; never reads or returns idcard, birthday, or openid.
+        """
+        tok_override = accesstoken.strip() if accesstoken.strip() else None
+        if not (tok_override or self.accesstoken):
+            raise ValueError("尚未登录学校平台，请先在「平台同步与导入」登录学校账号后再同步通讯录。")
+
+        results: list[dict[str, str]] = []
+        seen_uids: set[Any] = set()
+        page = 1
+        total_pages = 1
+
+        while page <= total_pages and page <= max_pages:
+            res = self._post(
+                "/openapi/getuserlist",
+                {"curpage": page, "pagesize": pagesize, "usertype": 1},
+                token_override=tok_override,
+                extra_cookie=cookie,
+                timeout=25,
+            )
+            _check_portal_code(res, "/openapi/getuserlist")
+            if page == 1:
+                try:
+                    total_pages = max(1, int(res.get("pages") or 1))
+                except (TypeError, ValueError):
+                    total_pages = 1
+
+            rows = res.get("data") or []
+            if not isinstance(rows, list) or not rows:
+                break
+
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                uid = row.get("userId")
+                if uid is not None:
+                    if uid in seen_uids:
+                        continue
+                    seen_uids.add(uid)
+
+                name = re.sub(r"\s+", "", str(row.get("realname") or ""))
+                if not name:
+                    continue
+
+                phone = str(row.get("phone") or "").strip()
+                short_phone = str(row.get("tel") or "").strip()
+
+                # Clean department string (portal returns e.g. "教务处,高中数学组,")
+                dept_raw = str(row.get("部门") or "").strip()
+                dept_parts: list[str] = []
+                if dept_raw:
+                    for part in re.split(r"[,，、;；]+", dept_raw):
+                        p = part.strip()
+                        if p and p not in dept_parts:
+                            dept_parts.append(p)
+                if not dept_parts and isinstance(row.get("orglst"), list):
+                    for org in row["orglst"]:
+                        if isinstance(org, dict):
+                            oname = str(org.get("name") or "").strip()
+                            if oname and oname not in dept_parts:
+                                dept_parts.append(oname)
+                office = " / ".join(dept_parts[:4])
+
+                if not (phone or short_phone or office):
+                    continue
+
+                results.append(
+                    {
+                        "name": name,
+                        "phone": phone,
+                        "short_phone": short_phone,
+                        "office": office,
+                    }
+                )
+            page += 1
+
+        return results
+
 
 def _check_portal_code(res: dict[str, Any], step: str) -> None:
     code = res.get("code")

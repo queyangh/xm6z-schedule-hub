@@ -507,7 +507,7 @@
         showToast(`已复制 ${name} 的电话：${c.phone}`);
       };
     } else {
-      card.innerHTML = `<div style="color:var(--ink-secondary);font-size:13px">暂未录入 <b>${esc(name)}</b> 的联系电话，可在下方填写后保存（或在「平台同步与导入」批量导入通讯录 Excel）。</div>`;
+      card.innerHTML = `<div style="color:var(--ink-secondary);font-size:13px">暂未录入 <b>${esc(name)}</b> 的联系电话，可在下方填写保存，或在「平台同步与导入」一键同步学校通讯录。</div>`;
     }
   }
 
@@ -1133,6 +1133,26 @@
     document.getElementById("teacherContactBtn")?.addEventListener("click", () => {
       const tName = window.state?.currentTeacher?.name;
       if (tName) openTeacherContactModal(tName);
+    });
+    const syncPortalCtBtn = document.getElementById("syncPortalContactsBtn");
+    syncPortalCtBtn?.addEventListener("click", async () => {
+      const oldTxt = syncPortalCtBtn.textContent;
+      syncPortalCtBtn.disabled = true;
+      syncPortalCtBtn.textContent = "⏳ 正在从学校平台同步...";
+      try {
+        const res = await fetch("/api/contacts/sync-portal", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "同步失败");
+        await loadAllContacts();
+        showToast(
+          `学校通讯录同步成功：拉取 ${data.fetched_count} 人，课表教师已匹配 ${data.timetable_matched}/${data.timetable_teachers} 人`
+        );
+      } catch (err) {
+        showToast(err.message || "同步学校通讯录失败");
+      } finally {
+        syncPortalCtBtn.disabled = false;
+        syncPortalCtBtn.textContent = oldTxt;
+      }
     });
     const ctImportFile = document.getElementById("contactImportFile");
     document.getElementById("contactImportBtn")?.addEventListener("click", () => ctImportFile?.click());

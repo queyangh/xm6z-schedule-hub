@@ -590,11 +590,12 @@
           </div>
 
           <div class="section-card">
-            <h2 class="section-title">批量导入教师通讯录（联系方式）</h2>
-            <p class="section-sub">支持上传 <code>.xls</code> / <code>.xlsx</code> / <code>.csv</code> 通讯录（自动识别「姓名 / 手机 / 电话 / 短号 / 办公室」列），仅保存在本机 <code>data/.teacher_contacts.json</code>，绝不上传云端。</p>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
+            <h2 class="section-title">教师通讯录（联系方式）</h2>
+            <p class="section-sub">可直接从已登录的学校平台（<code>eduxm.topeti.com</code>）一键同步教职工手机号与部门，或上传 <code>.xls</code> / <code>.xlsx</code> / <code>.csv</code> 通讯录。数据仅保存在本机 <code>data/.teacher_contacts.json</code>，绝不上传云端。</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn-primary btn-xs" id="syncPortalContactsBtn">🔄 从学校平台一键同步通讯录</button>
               <input type="file" id="contactImportFile" accept=".xls,.xlsx,.csv" hidden />
-              <button class="btn-primary btn-xs" id="contactImportBtn">📇 选择通讯录文件导入</button>
+              <button class="btn-outline btn-xs" id="contactImportBtn">📇 导入本地 Excel / CSV</button>
               <span class="status-text" id="contactImportStatus">已录入 0 位教师联系方式</span>
             </div>
           </div>

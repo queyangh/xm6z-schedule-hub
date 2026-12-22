@@ -199,5 +199,44 @@ class ContactsStore:
             "total_contacts": len(self._data),
         }
 
+    def merge_portal_contacts(self, items: list[dict[str, str]]) -> dict[str, Any]:
+        """Merge sanitized staff contacts fetched from the school portal API."""
+        imported = 0
+        updated = 0
+        now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+
+        for item in items:
+            name = re.sub(r"\s+", "", str(item.get("name") or ""))
+            if not name:
+                continue
+            phone = _clean_phone(item.get("phone"))
+            short_p = _clean_phone(item.get("short_phone"))
+            office = str(item.get("office") or "").strip()
+            if not (phone or short_p or office):
+                continue
+
+            existed = name in self._data
+            prev = self._data.get(name, {})
+            self._data[name] = {
+                "phone": phone or prev.get("phone", ""),
+                "short_phone": short_p or prev.get("short_phone", ""),
+                "office": office or prev.get("office", ""),
+                "remark": prev.get("remark", ""),
+                "updated_at": now_iso,
+            }
+            if existed:
+                updated += 1
+            else:
+                imported += 1
+
+        self._save()
+        return {
+            "ok": True,
+            "fetched_count": len(items),
+            "imported_count": imported,
+            "updated_count": updated,
+            "total_contacts": len(self._data),
+        }
+
 
 contacts_store = ContactsStore()
