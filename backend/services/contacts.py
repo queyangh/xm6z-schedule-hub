@@ -200,28 +200,45 @@ class ContactsStore:
         }
 
     def merge_portal_contacts(self, items: list[dict[str, str]]) -> dict[str, Any]:
-        """Merge sanitized staff contacts fetched from the school portal API."""
+        """Merge sanitized staff contacts fetched from the school portal API.
+
+        Automatically clears any previously stored masked ('*') phone numbers.
+        """
         imported = 0
         updated = 0
         now_iso = datetime.datetime.now().isoformat(timespec="seconds")
+
+        # Purge any previously stored '*' masked phone values first
+        for entry in self._data.values():
+            if "*" in str(entry.get("phone") or ""):
+                entry["phone"] = ""
+            if "*" in str(entry.get("short_phone") or ""):
+                entry["short_phone"] = ""
 
         for item in items:
             name = re.sub(r"\s+", "", str(item.get("name") or ""))
             if not name:
                 continue
             phone = _clean_phone(item.get("phone"))
+            if "*" in phone:
+                phone = ""
             short_p = _clean_phone(item.get("short_phone"))
+            if "*" in short_p:
+                short_p = ""
             office = str(item.get("office") or "").strip()
-            if not (phone or short_p or office):
+            remark = str(item.get("remark") or "").strip()
+            if not (phone or short_p or office or remark):
                 continue
 
             existed = name in self._data
             prev = self._data.get(name, {})
+            prev_phone = "" if "*" in str(prev.get("phone") or "") else str(prev.get("phone") or "")
+            prev_short = "" if "*" in str(prev.get("short_phone") or "") else str(prev.get("short_phone") or "")
             self._data[name] = {
-                "phone": phone or prev.get("phone", ""),
-                "short_phone": short_p or prev.get("short_phone", ""),
+                "phone": phone or prev_phone,
+                "short_phone": short_p or prev_short,
                 "office": office or prev.get("office", ""),
-                "remark": prev.get("remark", ""),
+                "remark": prev.get("remark", "") or remark,
                 "updated_at": now_iso,
             }
             if existed:

@@ -581,90 +581,185 @@ class TopetiSession:
 
     def fetch_staff_contacts(
         self,
-        pagesize: int = 200,
+        pagesize: int = 2000,
         max_pages: int = 20,
         accesstoken: str = "",
         cookie: str = "",
     ) -> list[dict[str, str]]:
-        """Fetch staff directory from POST /openapi/getuserlist (usertype=1).
+        """Fetch full unmasked staff contacts from the portal's 「新通讯录」 report.
 
-        Privacy: strictly extracts only name, phone, short_phone (tel), and
-        department/org names; never reads or returns idcard, birthday, or openid.
+        Uses POST /api/getapprovalreportlist -> POST /api/getapprovaldashboardpreview
+        (L新通讯录) to obtain complete unmasked phone numbers, department/teaching
+        groups, and roles. Enriches missing department info from /openapi/getuserlist
+        while strictly discarding any masked (`*`) phone numbers and sensitive fields
+        (idcard, birthday, openid).
         """
         tok_override = accesstoken.strip() if accesstoken.strip() else None
         if not (tok_override or self.accesstoken):
             raise ValueError("尚未登录学校平台，请先在「平台同步与导入」登录学校账号后再同步通讯录。")
 
-        results: list[dict[str, str]] = []
-        seen_uids: set[Any] = set()
-        page = 1
-        total_pages = 1
+        by_name: dict[str, dict[str, str]] = {}
 
-        while page <= total_pages and page <= max_pages:
-            res = self._post(
-                "/openapi/getuserlist",
-                {"curpage": page, "pagesize": pagesize, "usertype": 1},
-                token_override=tok_override,
-                extra_cookie=cookie,
-                timeout=25,
-            )
-            _check_portal_code(res, "/openapi/getuserlist")
-            if page == 1:
-                try:
-                    total_pages = max(1, int(res.get("pages") or 1))
-                except (TypeError, ValueError):
-                    total_pages = 1
-
-            rows = res.get("data") or []
-            if not isinstance(rows, list) or not rows:
+        # 1) Primary source: 「新通讯录」 report (full unmasked phone numbers)
+        rep_res = self._post(
+            "/api/getapprovalreportlist",
+            {"curpage": 1, "pagesize": 500},
+            token_override=tok_override,
+            extra_cookie=cookie,
+            timeout=25,
+        )
+        _check_portal_code(rep_res, "/api/getapprovalreportlist")
+        reports = rep_res.get("data") or []
+        target_rep = None
+        for rep in reports:
+            if not isinstance(rep, dict):
+                continue
+            rname = str(rep.get("appname") or "")
+            if "新通讯录" in rname:
+                target_rep = rep
                 break
+        if target_rep is None:
+            for rep in reports:
+                if isinstance(rep, dict) and "通讯录" in str(rep.get("appname") or ""):
+                    target_rep = rep
+                    break
 
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                uid = row.get("userId")
-                if uid is not None:
-                    if uid in seen_uids:
+        if target_rep and target_rep.get("config"):
+            cfg_raw = target_rep["config"]
+            cfg = json.loads(cfg_raw) if isinstance(cfg_raw, str) else cfg_raw
+            if isinstance(cfg, list) and cfg:
+                node_id = cfg[-1].get("id")
+                page = 1
+                while page <= max_pages:
+                    prev_res = self._post(
+                        "/api/getapprovaldashboardpreview",
+                        {
+                            "curpage": page,
+                            "pagesize": pagesize,
+                            "config": cfg,
+                            "nodeId": node_id,
+                        },
+                        token_override=tok_override,
+                        extra_cookie=cookie,
+                        timeout=30,
+                    )
+                    _check_portal_code(prev_res, "/api/getapprovaldashboardpreview")
+                    rows = prev_res.get("data") or []
+                    if not isinstance(rows, list) or not rows:
+                        break
+
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            continue
+                        name = ""
+                        org_from_user = ""
+                        u_field = row.get("姓名")
+                        if isinstance(u_field, list) and u_field and isinstance(u_field[0], dict):
+                            name = str(u_field[0].get("realname") or "").strip()
+                            org_from_user = str(u_field[0].get("orgname") or "").strip()
+                        elif isinstance(u_field, str):
+                            name = u_field.strip()
+                        if not name:
+                            t_field = row.get("教师姓名")
+                            if isinstance(t_field, list) and t_field:
+                                name = str(t_field[0] or "").strip()
+                            elif isinstance(t_field, str):
+                                name = t_field.strip()
+                        name = re.sub(r"\s+", "", name)
+                        if not name:
+                            continue
+
+                        phone = str(row.get("联系电话") or row.get("手机号") or row.get("电话") or "").strip()
+                        if "*" in phone:
+                            phone = ""
+                        dept = str(row.get("处室/教研组") or row.get("部门") or "").strip()
+                        if not dept:
+                            dept = org_from_user
+                        # Clean department separators
+                        dept_parts: list[str] = []
+                        for part in re.split(r"[,，、;；]+", dept):
+                            p = part.strip()
+                            if p and p not in dept_parts:
+                                dept_parts.append(p)
+                        office = " / ".join(dept_parts[:4])
+                        title = str(row.get("行政职务") or row.get("职务") or "").strip()
+
+                        if not (phone or office or title):
+                            continue
+                        prev = by_name.get(name, {})
+                        by_name[name] = {
+                            "name": name,
+                            "phone": phone or prev.get("phone", ""),
+                            "short_phone": prev.get("short_phone", ""),
+                            "office": office or prev.get("office", ""),
+                            "remark": title or prev.get("remark", ""),
+                        }
+
+                    total = int(prev_res.get("total") or 0)
+                    if len(rows) < pagesize or (total and page * pagesize >= total):
+                        break
+                    page += 1
+
+        # 2) Secondary enrichment: fill missing department / short_phone from /openapi/getuserlist
+        #    (strictly skipping masked '*' phone numbers!)
+        try:
+            u_page = 1
+            u_pages = 1
+            while u_page <= u_pages and u_page <= 10:
+                u_res = self._post(
+                    "/openapi/getuserlist",
+                    {"curpage": u_page, "pagesize": 200, "usertype": 1},
+                    token_override=tok_override,
+                    extra_cookie=cookie,
+                    timeout=25,
+                )
+                if u_res.get("code") != 0:
+                    break
+                if u_page == 1:
+                    u_pages = max(1, int(u_res.get("pages") or 1))
+                u_rows = u_res.get("data") or []
+                if not isinstance(u_rows, list) or not u_rows:
+                    break
+                for row in u_rows:
+                    if not isinstance(row, dict):
                         continue
-                    seen_uids.add(uid)
+                    name = re.sub(r"\s+", "", str(row.get("realname") or ""))
+                    if not name:
+                        continue
+                    raw_phone = str(row.get("phone") or "").strip()
+                    phone = "" if "*" in raw_phone else raw_phone
+                    raw_tel = str(row.get("tel") or "").strip()
+                    short_phone = "" if "*" in raw_tel else raw_tel
 
-                name = re.sub(r"\s+", "", str(row.get("realname") or ""))
-                if not name:
-                    continue
-
-                phone = str(row.get("phone") or "").strip()
-                short_phone = str(row.get("tel") or "").strip()
-
-                # Clean department string (portal returns e.g. "教务处,高中数学组,")
-                dept_raw = str(row.get("部门") or "").strip()
-                dept_parts: list[str] = []
-                if dept_raw:
+                    dept_raw = str(row.get("部门") or "").strip()
+                    dept_parts = []
                     for part in re.split(r"[,，、;；]+", dept_raw):
                         p = part.strip()
                         if p and p not in dept_parts:
                             dept_parts.append(p)
-                if not dept_parts and isinstance(row.get("orglst"), list):
-                    for org in row["orglst"]:
-                        if isinstance(org, dict):
-                            oname = str(org.get("name") or "").strip()
-                            if oname and oname not in dept_parts:
-                                dept_parts.append(oname)
-                office = " / ".join(dept_parts[:4])
+                    office = " / ".join(dept_parts[:4])
 
-                if not (phone or short_phone or office):
-                    continue
+                    if name in by_name:
+                        cur = by_name[name]
+                        if not cur.get("phone") and phone:
+                            cur["phone"] = phone
+                        if not cur.get("short_phone") and short_phone:
+                            cur["short_phone"] = short_phone
+                        if not cur.get("office") and office:
+                            cur["office"] = office
+                    elif phone or short_phone or office:
+                        by_name[name] = {
+                            "name": name,
+                            "phone": phone,
+                            "short_phone": short_phone,
+                            "office": office,
+                            "remark": "",
+                        }
+                u_page += 1
+        except Exception:
+            pass
 
-                results.append(
-                    {
-                        "name": name,
-                        "phone": phone,
-                        "short_phone": short_phone,
-                        "office": office,
-                    }
-                )
-            page += 1
-
-        return results
+        return list(by_name.values())
 
 
 def _check_portal_code(res: dict[str, Any], step: str) -> None:
