@@ -14,6 +14,7 @@ const state = {
   allClasses: [],
   pinnedTeacher: localStorage.getItem("xm6z_pinned_teacher") || "",
 };
+window.state = state;
 
 const DAYS = [
   { num: 1, label: "星期一" },

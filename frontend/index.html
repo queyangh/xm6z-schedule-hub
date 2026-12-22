@@ -27,12 +27,16 @@
         <button class="nav-tab" data-view="classes" role="tab">
           班级课表
         </button>
+        <button class="nav-tab" data-view="workbench" role="tab">
+          教研与调课
+        </button>
         <button class="nav-tab" data-view="sync" role="tab">
           平台同步与导入
         </button>
       </nav>
 
       <div class="topbar-actions">
+        <button class="btn-outline btn-xs" id="themeOpenBtn" title="切换整站配色主题">🎨 配色</button>
         <button class="sync-live-pill" id="topbarSyncPill" title="点击查看自动监听状态与日志">
           <span class="live-dot" id="topbarLiveDot"></span>
           <span id="topbarSyncLabel">自动同步</span>
@@ -46,6 +50,43 @@
   </header>
 
   <main class="container">
+    <!-- ==================== LIVE STATUS & NOON DUTY STRIP ==================== -->
+    <div class="live-status-bar no-print" id="liveStatusBar">
+      <div class="live-status-main">
+        <span id="liveWeekSummary">🗓 加载周次中...</span>
+        <span class="live-now-pill" id="liveNowPill">⏰ --:--</span>
+        <label class="live-base-date" title="开学第一周的周一，用于自动计算单双周">
+          <span>基准日</span>
+          <input type="date" id="semesterBaseDate" value="2026-08-31" />
+        </label>
+      </div>
+      <div class="duty-bar-row" id="dutyStripWrap">
+        <div class="duty-ticker" id="dutyTicker" title="同安校区近两周午休值班提醒">
+          <div class="duty-ticker-track" id="dutyTickerTrack">同安校区午休值班提醒（收藏/查询教师后自动匹配近两周值班）</div>
+        </div>
+        <select id="dutyGradeSelect" class="select-xs" title="切换同安午休值班年段">
+          <option value="2">同安高二值班</option>
+          <option value="1">同安高一值班</option>
+        </select>
+        <button class="btn-outline btn-xs" id="dutyWeekToggleBtn">📅 近一周值班</button>
+      </div>
+      <div class="dw-panel hidden" id="dwPanel">
+        <div class="dw-head">
+          <div>
+            <div class="dw-title">同安校区 · 近一周午休值班安排</div>
+            <div class="dw-sub" id="dwSub"></div>
+          </div>
+          <div class="dw-nav">
+            <button class="btn-outline btn-xs" id="dwPrev">← 上一周</button>
+            <button class="btn-outline btn-xs" id="dwThis">本周</button>
+            <button class="btn-outline btn-xs" id="dwNext">下一周 →</button>
+            <button class="btn-outline btn-xs" id="dwClose">收起 ▲</button>
+          </div>
+        </div>
+        <div class="dw-grid" id="dwGrid"></div>
+      </div>
+    </div>
+
     <!-- ==================== VIEW 1: TEACHER QUERY ==================== -->
     <section id="view-teacher" class="view active">
       <div class="hero-card no-print">
@@ -148,6 +189,7 @@
                 <input type="checkbox" id="showHomeroomCheck" checked />
                 <span>显示班会</span>
               </label>
+              <button class="btn-outline btn-xs" id="teacherFullscreenBtn" title="全屏显示课表（支持手机横屏与双指缩放）">⛶ 全屏课表</button>
             </div>
           </div>
 
@@ -223,12 +265,140 @@
             </select>
             <select id="classGradeSelect" class="select-sm"></select>
             <select id="classPickerSelect" class="select-sm"></select>
+            <div class="seg-control" id="classLayoutSeg">
+              <button class="seg-btn active" data-layout="week">整周课表</button>
+              <button class="seg-btn" data-layout="day">单日双栏</button>
+            </div>
+            <button class="btn-outline btn-xs" id="toggleClassTeacherBtn" title="显示或隐藏卡片上的任课教师姓名">👤 姓名：开</button>
+            <button class="btn-outline btn-xs" id="classFullscreenBtn" title="全屏显示班级课表">⛶ 全屏</button>
           </div>
         </div>
 
+        <div id="classDayPickerRow" class="day-picker-row hidden">
+          <span class="quick-label">选择星期：</span>
+          <div class="chips-inline" id="classDayChips"></div>
+        </div>
+
         <div id="classHeaderMeta" class="class-meta-bar"></div>
-        <div class="timetable-scroll">
+        <div class="timetable-scroll" id="classTimetableWrap">
           <table class="timetable-table" id="classTimetableTable"></table>
+        </div>
+        <div id="classDayColumnsWrap" class="day-columns hidden"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: TEACHING-RESEARCH & SWAP WORKBENCH ==================== -->
+    <section id="view-workbench" class="view">
+      <div class="section-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">教研与智能调课工作台</h2>
+            <p class="section-sub">覆盖东渡 / 同安 / 初中部全校真实课表：可视化双向调课、公开课同组听课热力图、备课组长总表与听课冲突对照。</p>
+          </div>
+          <div class="seg-control" id="wbSubTabSeg">
+            <button class="seg-btn active" data-wb="swap">🔄 可视化调课</button>
+            <button class="seg-btn" data-wb="open">🎤 公开课模式</button>
+            <button class="seg-btn" data-wb="leader">📚 备课组长</button>
+            <button class="seg-btn" data-wb="observer">🔍 听课视角</button>
+          </div>
+        </div>
+
+        <!-- Sub-view 1: Visual Swap -->
+        <div id="wb-swap" class="wb-pane">
+          <div class="wb-toolbar">
+            <select id="wbSwapCampus" class="select-sm">
+              <option value="东渡校区">东渡校区</option>
+              <option value="同安校区">同安校区</option>
+              <option value="初中部">初中部</option>
+            </select>
+            <select id="wbSwapGrade" class="select-sm"></select>
+            <select id="wbSwapClass" class="select-sm"></select>
+            <div class="seg-control" id="wbSwapScopeSeg">
+              <button class="seg-btn active" data-scope="day">仅看当天</button>
+              <button class="seg-btn" data-scope="week">全周可调</button>
+            </div>
+            <select id="wbSwapWeek" class="select-sm">
+              <option value="all">全部周</option>
+              <option value="odd">单周</option>
+              <option value="even">双周</option>
+            </select>
+            <button class="btn-outline btn-xs" id="wbSwapFullscreenBtn">⛶ 全屏</button>
+          </div>
+          <div id="wbSwapBanner" class="wb-banner">👆 点击下方课表中任意一节课，系统将立即标注双向无冲突的可调节次（<b style="color:#059669">■绿 可调</b> / <b style="color:#dc2626">■红 冲突</b>），支持体育课禁调与市教研时间软提示。</div>
+          <div class="timetable-scroll" id="wbSwapGridWrap"></div>
+          <div id="wbSwapWechatBox" class="wb-wechat-box hidden"></div>
+        </div>
+
+        <!-- Sub-view 2: Open Class Heatmap -->
+        <div id="wb-open" class="wb-pane hidden">
+          <div class="wb-toolbar">
+            <span class="wb-suggest-wrap">
+              <input type="text" id="wbOpenTeacher" class="input-sm" placeholder="输入开课教师姓名..." autocomplete="off" />
+              <div id="wbOpenSug" class="name-sug hidden"></div>
+            </span>
+            <select id="wbOpenCampus" class="select-sm"></select>
+            <select id="wbOpenGrade" class="select-sm"></select>
+            <select id="wbOpenSubject" class="select-sm"></select>
+            <select id="wbOpenTol" class="select-sm" title="同备课组最多允许几位老师有课不能来听">
+              <option value="0">全组必须都能听</option>
+              <option value="1">最多1位不能听</option>
+              <option value="2" selected>最多2位不能听</option>
+              <option value="3">最多3位不能听</option>
+            </select>
+            <select id="wbOpenWeek" class="select-sm">
+              <option value="all">全部周</option>
+              <option value="odd">单周</option>
+              <option value="even">双周</option>
+            </select>
+          </div>
+          <div id="wbOpenBanner" class="wb-banner">🎤 输入开课教师姓名，按同备课组「能听人数占比」生成红→黄→绿热力图；悬停看两张详情卡，点击任意节查看当天逐节调课判断。</div>
+          <div class="timetable-scroll" id="wbOpenGridWrap"></div>
+          <div id="wbOpenSwapTableWrap" style="margin-top:12px"></div>
+        </div>
+
+        <!-- Sub-view 3: Subject Group Leader -->
+        <div id="wb-leader" class="wb-pane hidden">
+          <div class="wb-toolbar">
+            <select id="wbLeaderCampus" class="select-sm">
+              <option value="东渡校区">东渡校区</option>
+              <option value="同安校区">同安校区</option>
+              <option value="初中部">初中部</option>
+            </select>
+            <select id="wbLeaderGrade" class="select-sm"></select>
+            <select id="wbLeaderSubject" class="select-sm"></select>
+            <select id="wbLeaderWeek" class="select-sm">
+              <option value="all">全部周</option>
+              <option value="odd">单周</option>
+              <option value="even">双周</option>
+            </select>
+            <span id="wbLeaderHiInfo" class="wb-hi-info"></span>
+          </div>
+          <div id="wbLeaderBanner" class="wb-banner">📚 同备课组教师同一节上课合并显示；点击课表中任意教师姓名标签，高亮该老师全周授课（再点取消）。</div>
+          <div class="timetable-scroll" id="wbLeaderGridWrap"></div>
+        </div>
+
+        <!-- Sub-view 4: Observer Comparison -->
+        <div id="wb-observer" class="wb-pane hidden">
+          <div class="wb-toolbar">
+            <span class="quick-label">听课人：</span>
+            <span class="wb-suggest-wrap">
+              <input type="text" id="wbObsA" class="input-sm" placeholder="输入听课人姓名..." autocomplete="off" />
+              <div id="wbObsASug" class="name-sug hidden"></div>
+            </span>
+            <span class="quick-label">被听课人：</span>
+            <span class="wb-suggest-wrap">
+              <input type="text" id="wbObsB" class="input-sm" placeholder="输入被听课人姓名..." autocomplete="off" />
+              <div id="wbObsBSug" class="name-sug hidden"></div>
+            </span>
+            <select id="wbObsWeek" class="select-sm">
+              <option value="all">全部周</option>
+              <option value="odd">单周</option>
+              <option value="even">双周</option>
+            </select>
+            <button class="btn-primary btn-xs" id="wbObsCompareBtn">对比课表</button>
+          </div>
+          <div id="wbObsBanner" class="wb-banner">🔍 选择听课人与被听课人：<b style="color:#059669">■绿 可听课</b>（对方有课且你空堂）· <b style="color:#dc2626">■红 时间冲突或对方无课</b>。</div>
+          <div class="timetable-scroll" id="wbObsGridWrap"></div>
         </div>
       </div>
     </section>
@@ -433,7 +603,27 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
+  <div id="richTip" class="rich-tip hidden"></div>
+
+  <!-- Theme Picker Modal -->
+  <div id="themeMask" class="theme-mask hidden">
+    <div class="theme-modal">
+      <div class="theme-modal-head">
+        <h3>🎨 切换网站配色主题</h3>
+        <button class="btn-outline btn-xs" id="themeCloseBtn">关闭</button>
+      </div>
+      <p class="section-sub" style="margin:4px 0 12px">选择预设方案立即切换，也可用下方色块自定义并自动保存。</p>
+      <div class="theme-presets" id="themePresets"></div>
+      <div class="theme-custom-title">自定义颜色（覆盖预设）</div>
+      <div class="theme-color-grid" id="themeColorGrid"></div>
+      <div class="theme-modal-foot">
+        <button class="btn-outline btn-xs" id="themeResetBtn">恢复默认</button>
+        <button class="btn-primary btn-xs" id="themeDoneBtn">完成</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
+  <script src="/static/toolkit.js"></script>
 </body>
 </html>

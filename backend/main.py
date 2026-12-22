@@ -18,6 +18,12 @@ from pydantic import BaseModel
 
 from backend.services.auto_sync import _send_webhook, auto_sync_engine
 from backend.services.store import BASE_DIR, store
+from backend.services.teaching_tools import (
+    get_group_schedule,
+    get_observer_matrix,
+    get_open_class_matrix,
+    get_visual_swap_matrix,
+)
 from backend.services.topeti_client import portal_session
 
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -237,6 +243,65 @@ def get_class_detail(campus: str, class_label: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"未找到班级：{campus} {class_label}")
     bell_ref = store.bell_schedules.get(campus, {})
     return {**cg, "bell_schedules": bell_ref}
+
+
+@app.get("/api/group-schedule")
+def api_group_schedule(
+    campus: str = Query(default="东渡校区"),
+    grade: str = Query(default=""),
+    subject: str = Query(default=""),
+    week_type: str = Query(default="all"),
+) -> dict[str, Any]:
+    return get_group_schedule(campus=campus, grade=grade, subject=subject, week_type=week_type)
+
+
+@app.get("/api/observer")
+def api_observer(
+    observer: str = Query(default=""),
+    observed: str = Query(default=""),
+    week_type: str = Query(default="all"),
+) -> dict[str, Any]:
+    return get_observer_matrix(observer=observer, observed=observed, week_type=week_type)
+
+
+@app.get("/api/open-class")
+def api_open_class(
+    teacher: str = Query(...),
+    campus: str = Query(default=""),
+    grade: str = Query(default=""),
+    subject: str = Query(default=""),
+    week_type: str = Query(default="all"),
+    tolerance: int = Query(default=2, ge=0, le=20),
+) -> dict[str, Any]:
+    return get_open_class_matrix(
+        teacher_name=teacher,
+        campus=campus,
+        grade=grade,
+        subject=subject,
+        week_type=week_type,
+        tolerance=tolerance,
+    )
+
+
+@app.get("/api/visual-swap")
+def api_visual_swap(
+    campus: str = Query(...),
+    class_label: str = Query(...),
+    day: int = Query(..., ge=1, le=5),
+    period: int = Query(..., ge=1, le=12),
+    teacher: str = Query(default=""),
+    week_type: str = Query(default="all"),
+    scope: str = Query(default="day"),
+) -> dict[str, Any]:
+    return get_visual_swap_matrix(
+        campus=campus,
+        class_label=class_label,
+        day=day,
+        period=period,
+        teacher_name=teacher,
+        week_type=week_type,
+        scope=scope,
+    )
 
 
 @app.get("/api/exams")
