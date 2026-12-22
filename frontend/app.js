@@ -351,6 +351,7 @@ function switchView(viewName) {
     v.classList.toggle("active", v.id === `view-${viewName}`);
   });
 }
+window.switchView = switchView;
 
 function updatePinnedButton() {
   const btn = document.getElementById("pinnedTeacherBtn");
@@ -374,6 +375,7 @@ function updateDetailPinButton() {
 // ==================== DATA LOADERS ====================
 
 async function loadOverview() {
+  window.openTeacherDetail = openTeacherDetail;
   const data = await apiGet("/api/overview");
   state.overview = data;
   document.getElementById("statTeachers").textContent = data.teacher_count;
@@ -478,6 +480,9 @@ function renderTeacherProfile(t) {
 
   const classesStr = t.classes.length ? t.classes.join("、") : "暂无任教班级记录";
   const subjStr = t.subjects.length ? t.subjects.join(" / ") : "考务/监考教师";
+  const phonePill = t.contact?.phone
+    ? `<span class="profile-pill" style="cursor:pointer" onclick="window.openTeacherContactModal && window.openTeacherContactModal('${esc(t.name)}')">📞 ${esc(t.contact.phone)}</span>`
+    : "";
 
   document.getElementById("teacherProfileCard").innerHTML = `
     <div>
@@ -486,6 +491,7 @@ function renderTeacherProfile(t) {
         ${campusPills}
         ${hrPills}
         ${leaderPills}
+        ${phonePill}
       </div>
       <div class="profile-meta">
         <span><strong>任教学科：</strong>${esc(subjStr)}</span>
@@ -873,12 +879,12 @@ async function loadSelectedClassGrid() {
     <strong>${esc(cg.class_label)}</strong>
     ${cg.track ? `<span class="mini-tag">${esc(cg.track)}</span>` : ""}
     <span>班主任：${hrHtml}</span>
-    <span style="color:var(--ink-muted);margin-left:auto;font-size:12px">点击任课教师姓名可直达该老师课表</span>
+    <span style="color:var(--ink-muted);margin-left:auto;font-size:12px">悬停教师姓名查看电话 · 点击弹出联系方式 / 编辑 / 查课表</span>
   `;
   metaBar.querySelectorAll(".teacher-link").forEach((el) => {
     el.addEventListener("click", () => {
-      switchView("teacher");
-      openTeacherDetail(el.dataset.teacher);
+      if (window.openTeacherContactModal) window.openTeacherContactModal(el.dataset.teacher);
+      else { switchView("teacher"); openTeacherDetail(el.dataset.teacher); }
     });
   });
 
@@ -905,7 +911,7 @@ async function loadSelectedClassGrid() {
         html += `<td></td>`;
       } else {
         const tLinks = (cell.teachers || [])
-          .map((tn) => `<span class="teacher-link" data-teacher="${esc(tn)}" style="font-size:11.5px;color:inherit">${esc(tn)}</span>`)
+          .map((tn) => `<span class="teacher-link slot-teacher" data-teacher="${esc(tn)}" style="font-size:11.5px;color:inherit">${esc(tn)}</span>`)
           .join(" / ");
         html += `<td><div class="slot-card ${subjectClass(cell.raw_token)}" style="cursor:default">
           <div class="slot-class">${esc(cell.raw_token)}</div>
@@ -919,9 +925,10 @@ async function loadSelectedClassGrid() {
   const tbl = document.getElementById("classTimetableTable");
   tbl.innerHTML = html;
   tbl.querySelectorAll(".teacher-link").forEach((el) => {
-    el.addEventListener("click", () => {
-      switchView("teacher");
-      openTeacherDetail(el.dataset.teacher);
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (window.openTeacherContactModal) window.openTeacherContactModal(el.dataset.teacher);
+      else { switchView("teacher"); openTeacherDetail(el.dataset.teacher); }
     });
   });
 }

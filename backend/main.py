@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.services.auto_sync import _send_webhook, auto_sync_engine
+from backend.services.contacts import contacts_store
 from backend.services.store import BASE_DIR, store
 from backend.services.teaching_tools import (
     get_group_schedule,
@@ -100,6 +101,13 @@ class TestWebhookReq(BaseModel):
     webhook_url: str
 
 
+class ContactUpdateReq(BaseModel):
+    phone: str = ""
+    short_phone: str = ""
+    office: str = ""
+    remark: str = ""
+
+
 @app.get("/api/overview")
 def get_overview() -> dict[str, Any]:
     today_iso = datetime.date.today().isoformat()
@@ -141,7 +149,45 @@ def get_teacher_detail(name: str) -> dict[str, Any]:
     data = store.get_teacher(name)
     if not data:
         raise HTTPException(status_code=404, detail=f"未找到教师：{name}")
-    return data
+    return {**data, "contact": contacts_store.get(data["name"])}
+
+
+@app.get("/api/contacts")
+def api_list_contacts() -> dict[str, Any]:
+    items = contacts_store.all()
+    return {"total": len(items), "items": items}
+
+
+@app.put("/api/contacts/{name}")
+def api_upsert_contact(name: str, req: ContactUpdateReq) -> dict[str, Any]:
+    try:
+        entry = contacts_store.upsert(
+            name=name,
+            phone=req.phone,
+            short_phone=req.short_phone,
+            office=req.office,
+            remark=req.remark,
+        )
+        return {"ok": True, "name": name, "contact": entry}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/contacts/{name}")
+def api_delete_contact(name: str) -> dict[str, Any]:
+    ok = contacts_store.delete(name)
+    return {"ok": ok, "name": name}
+
+
+@app.post("/api/contacts/import")
+async def api_import_contacts(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    try:
+        return contacts_store.import_from_bytes(raw, file.filename or "contacts.xlsx")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"通讯录解析失败：{e}")
 
 
 @app.get("/api/teacher/{name}/invigilations.ics")

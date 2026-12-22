@@ -148,6 +148,7 @@
         <div class="detail-nav no-print">
           <button class="btn-ghost" id="backToListBtn">← 返回教师列表</button>
           <div class="detail-actions">
+            <button class="btn-outline" id="teacherContactBtn">📞 联系方式</button>
             <button class="btn-outline" id="pinCurrentTeacherBtn">☆ 设为我的课表</button>
             <a class="btn-outline" id="exportIcsBtn" href="#" download>📅 导出监考日历 (.ics)</a>
             <button class="btn-primary" id="printScheduleBtn">🖨️ 打印课表</button>
@@ -589,6 +590,16 @@
           </div>
 
           <div class="section-card">
+            <h2 class="section-title">批量导入教师通讯录（联系方式）</h2>
+            <p class="section-sub">支持上传 <code>.xls</code> / <code>.xlsx</code> / <code>.csv</code> 通讯录（自动识别「姓名 / 手机 / 电话 / 短号 / 办公室」列），仅保存在本机 <code>data/.teacher_contacts.json</code>，绝不上传云端。</p>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px">
+              <input type="file" id="contactImportFile" accept=".xls,.xlsx,.csv" hidden />
+              <button class="btn-primary btn-xs" id="contactImportBtn">📇 选择通讯录文件导入</button>
+              <span class="status-text" id="contactImportStatus">已录入 0 位教师联系方式</span>
+            </div>
+          </div>
+
+          <div class="section-card">
             <div class="section-header">
               <div>
                 <h2 class="section-title">已加载数据源</h2>
@@ -604,6 +615,45 @@
 
   <div id="toast" class="toast hidden"></div>
   <div id="richTip" class="rich-tip hidden"></div>
+
+  <!-- Teacher Contact Popup Modal -->
+  <div id="contactMask" class="theme-mask hidden">
+    <div class="theme-modal" style="width:min(460px,100%)">
+      <div class="theme-modal-head">
+        <h3 id="cmTitle">👤 教师联系方式</h3>
+        <button class="btn-outline btn-xs" id="cmCloseBtn">关闭</button>
+      </div>
+      <div id="cmMeta" class="cm-meta"></div>
+      <div id="cmQuickCard" class="cm-quick-card"></div>
+      <div class="cm-form">
+        <div class="cm-field">
+          <label for="cmPhone">📞 联系电话</label>
+          <input type="tel" id="cmPhone" class="input-full" placeholder="如：13800138000" />
+        </div>
+        <div class="cm-field-row">
+          <div class="cm-field">
+            <label for="cmShort">☎️ 短号 / 办公电话</label>
+            <input type="text" id="cmShort" class="input-full" placeholder="可选，如：661234" />
+          </div>
+          <div class="cm-field">
+            <label for="cmOffice">📍 办公室 / 部门</label>
+            <input type="text" id="cmOffice" class="input-full" placeholder="可选，如：东渡教学楼302" />
+          </div>
+        </div>
+        <div class="cm-field">
+          <label for="cmRemark">📝 备注</label>
+          <input type="text" id="cmRemark" class="input-full" placeholder="可选，如：微信同号 / 教研组长" />
+        </div>
+      </div>
+      <div class="theme-modal-foot" style="justify-content:space-between">
+        <button class="btn-outline btn-xs" id="cmJumpScheduleBtn">📅 查看完整课表与监考</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn-outline btn-xs" id="cmCancelBtn">取消</button>
+          <button class="btn-primary btn-xs" id="cmSaveBtn">💾 保存联系方式</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Theme Picker Modal -->
   <div id="themeMask" class="theme-mask hidden">

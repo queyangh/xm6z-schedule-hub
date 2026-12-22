@@ -19,6 +19,7 @@ data/.auto_sync_state.json
 data/.notice_text_cache.json
 data/.notice_monitor_state.json
 data/.teacher_profile.json
+data/.teacher_contacts.json
 data/.notice_archive.db*
 data/google_token.json
 data/calendar_map.json

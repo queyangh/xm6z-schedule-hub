@@ -383,12 +383,14 @@
               .map((c) => {
                 const tLbl = c.time?.label || "";
                 const subj = c.raw_token || "—";
-                const teachers = (c.teachers || []).join(" / ");
+                const teachersHtml = (c.teachers || [])
+                  .map((tn) => `<span class="teacher-link slot-teacher" data-teacher="${esc(tn)}">${esc(tn)}</span>`)
+                  .join(" / ");
                 return `<div class="day-slot-row">
                   <div class="day-slot-time ${part}"><strong>第${c.period}节</strong><span>${esc(tLbl)}</span></div>
                   <div class="slot-card ${subjectClass(subj)}" style="padding:10px 12px">
                     <div class="slot-class" style="font-size:15px">${esc(subj)}</div>
-                    ${teachers ? `<div class="slot-teacher" style="font-size:12.5px">👤 ${esc(teachers)}</div>` : ""}
+                    ${teachersHtml ? `<div class="slot-teacher" style="font-size:12.5px">👤 ${teachersHtml}</div>` : ""}
                   </div>
                 </div>`;
               })
@@ -405,8 +407,152 @@
           <div class="day-col-list">${buildRows(pm, "pm")}</div>
         </div>
       `;
+      wrap.querySelectorAll(".teacher-link[data-teacher]").forEach((el) => {
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          openTeacherContactModal(el.dataset.teacher);
+        };
+      });
     } catch {}
   }
+
+  // ==================== 5B. TEACHER CONTACTS (HOVER TOOLTIP + CLICK MODAL + IMPORT) ====================
+  let contactsCache = {};
+  const teacherMetaCache = {};
+  let activeContactTeacher = "";
+
+  async function loadAllContacts() {
+    try {
+      const res = await apiGet("/api/contacts");
+      contactsCache = res.items || {};
+      const stEl = document.getElementById("contactImportStatus");
+      if (stEl) stEl.textContent = `已录入 ${res.total || 0} 位教师联系方式`;
+    } catch {}
+  }
+
+  function buildContactTooltipHtml(name) {
+    const c = contactsCache[name] || {};
+    const meta = teacherMetaCache[name];
+    const metaStr = meta
+      ? [meta.campuses?.join(" / "), meta.subjects?.join(" · ")].filter(Boolean).join(" ｜ ")
+      : "";
+    const phoneHtml = c.phone
+      ? `<div style="font-size:15px;font-weight:800;margin-top:4px;color:#fde68a">📞 ${esc(c.phone)}</div>`
+      : `<div style="opacity:0.8;margin-top:4px">📞 联系电话：暂未录入（点击可添加）</div>`;
+    const extraLines = [];
+    if (c.short_phone) extraLines.push(`☎️ 短号/办公：${esc(c.short_phone)}`);
+    if (c.office) extraLines.push(`📍 办公室：${esc(c.office)}`);
+    if (c.remark) extraLines.push(`📝 备注：${esc(c.remark)}`);
+    if (meta?.homerooms?.length) {
+      extraLines.push(`🏅 班主任：${esc(meta.homerooms.map((h) => h.class_label).join("、"))}`);
+    }
+    return `<div class="tip-h">👤 ${esc(name)}${metaStr ? ` <small style="font-weight:500;opacity:.88">· ${esc(metaStr)}</small>` : ""}</div>
+      ${phoneHtml}
+      ${extraLines.length ? `<div style="margin-top:4px;font-size:12.5px;opacity:.94">${extraLines.join("<br>")}</div>` : ""}
+      <div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.2);font-size:11.5px;opacity:.82">👆 点击弹出联系方式 / 编辑 / 查看课表</div>`;
+  }
+
+  let hoveredTeacherEl = null;
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest?.(".teacher-link[data-teacher], .leader-pair[data-t]");
+    if (!el) return;
+    // Skip if element already has a dedicated swap/open-class tooltip
+    if (el.closest?.("[data-tip]")) return;
+    const name = (el.dataset.teacher || el.dataset.t || "").trim();
+    if (!name) return;
+    hoveredTeacherEl = el;
+    showRichTip(e, buildContactTooltipHtml(name));
+    if (!teacherMetaCache[name]) {
+      apiGet(`/api/teacher/${encodeURIComponent(name)}`)
+        .then((t) => {
+          teacherMetaCache[name] = t;
+          if (t.contact && Object.keys(t.contact).length) contactsCache[name] = t.contact;
+          if (hoveredTeacherEl === el) {
+            const tip = document.getElementById("richTip");
+            if (tip && !tip.classList.contains("hidden")) {
+              tip.innerHTML = buildContactTooltipHtml(name);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (hoveredTeacherEl) moveRichTip(e);
+  });
+  document.addEventListener("mouseout", (e) => {
+    if (hoveredTeacherEl && !hoveredTeacherEl.contains(e.relatedTarget)) {
+      hoveredTeacherEl = null;
+      hideRichTip();
+    }
+  });
+
+  function renderContactQuickCard(name, c) {
+    const card = document.getElementById("cmQuickCard");
+    if (!card) return;
+    if (c && c.phone) {
+      card.innerHTML = `<div class="cm-phone-row">
+        <div>
+          <div style="font-size:11.5px;color:var(--ink-muted)">联系电话</div>
+          <div class="cm-phone-num">📞 ${esc(c.phone)}</div>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn-outline btn-xs" id="cmCopyPhoneBtn">📋 复制号码</button>
+          <a class="btn-primary btn-xs" href="tel:${esc(c.phone.replace(/\s+/g, ""))}" style="text-decoration:none">📱 拨号</a>
+        </div>
+      </div>
+      ${c.short_phone || c.office ? `<div style="margin-top:6px;font-size:12.5px;color:var(--ink-secondary)">${[c.short_phone ? `☎️ 短号：${esc(c.short_phone)}` : "", c.office ? `📍 ${esc(c.office)}` : ""].filter(Boolean).join("　｜　")}</div>` : ""}`;
+      document.getElementById("cmCopyPhoneBtn").onclick = () => {
+        navigator.clipboard?.writeText(c.phone);
+        showToast(`已复制 ${name} 的电话：${c.phone}`);
+      };
+    } else {
+      card.innerHTML = `<div style="color:var(--ink-secondary);font-size:13px">暂未录入 <b>${esc(name)}</b> 的联系电话，可在下方填写后保存（或在「平台同步与导入」批量导入通讯录 Excel）。</div>`;
+    }
+  }
+
+  async function openTeacherContactModal(name) {
+    const clean = (name || "").trim();
+    if (!clean) return;
+    activeContactTeacher = clean;
+    hideRichTip();
+
+    const mask = document.getElementById("contactMask");
+    document.getElementById("cmTitle").textContent = `👤 ${clean} · 联系方式`;
+    document.getElementById("cmMeta").textContent = "加载教师信息中...";
+
+    let c = contactsCache[clean] || {};
+    renderContactQuickCard(clean, c);
+    document.getElementById("cmPhone").value = c.phone || "";
+    document.getElementById("cmShort").value = c.short_phone || "";
+    document.getElementById("cmOffice").value = c.office || "";
+    document.getElementById("cmRemark").value = c.remark || "";
+    mask.classList.remove("hidden");
+
+    try {
+      const t = await apiGet(`/api/teacher/${encodeURIComponent(clean)}`);
+      teacherMetaCache[clean] = t;
+      if (t.contact) {
+        contactsCache[clean] = t.contact;
+        c = t.contact;
+        renderContactQuickCard(clean, c);
+        document.getElementById("cmPhone").value = c.phone || "";
+        document.getElementById("cmShort").value = c.short_phone || "";
+        document.getElementById("cmOffice").value = c.office || "";
+        document.getElementById("cmRemark").value = c.remark || "";
+      }
+      const bits = [
+        t.campuses?.join(" / "),
+        t.subjects?.length ? `任教：${t.subjects.join("、")}` : "",
+        t.homerooms?.length ? `班主任：${t.homerooms.map((h) => h.class_label).join("、")}` : "",
+        t.classes?.length ? `班级：${t.classes.slice(0, 6).join("、")}${t.classes.length > 6 ? "…" : ""}` : "",
+      ].filter(Boolean);
+      document.getElementById("cmMeta").textContent = bits.join(" ｜ ") || "本校教师";
+    } catch {
+      document.getElementById("cmMeta").textContent = "本校教师";
+    }
+  }
+  window.openTeacherContactModal = openTeacherContactModal;
 
   function syncClassLayoutUI() {
     const tblWrap = document.getElementById("classTimetableWrap");
@@ -934,6 +1080,77 @@
     document.getElementById("themeOpenBtn")?.addEventListener("click", () => {
       renderThemeModal();
       themeMask.classList.remove("hidden");
+    });
+
+    // Contact modal & batch importer controls
+    loadAllContacts();
+    const contactMask = document.getElementById("contactMask");
+    const closeContact = () => contactMask?.classList.add("hidden");
+    document.getElementById("cmCloseBtn")?.addEventListener("click", closeContact);
+    document.getElementById("cmCancelBtn")?.addEventListener("click", closeContact);
+    contactMask?.addEventListener("click", (e) => { if (e.target === contactMask) closeContact(); });
+    document.getElementById("cmJumpScheduleBtn")?.addEventListener("click", () => {
+      const target = activeContactTeacher;
+      closeContact();
+      if (target && window.switchView && window.openTeacherDetail) {
+        window.switchView("teacher");
+        window.openTeacherDetail(target);
+      }
+    });
+    document.getElementById("cmSaveBtn")?.addEventListener("click", async () => {
+      if (!activeContactTeacher) return;
+      const payload = {
+        phone: document.getElementById("cmPhone").value.trim(),
+        short_phone: document.getElementById("cmShort").value.trim(),
+        office: document.getElementById("cmOffice").value.trim(),
+        remark: document.getElementById("cmRemark").value.trim(),
+      };
+      try {
+        const res = await fetch(`/api/contacts/${encodeURIComponent(activeContactTeacher)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "保存失败");
+        if (data.contact && Object.keys(data.contact).length) {
+          contactsCache[activeContactTeacher] = data.contact;
+        } else {
+          delete contactsCache[activeContactTeacher];
+        }
+        renderContactQuickCard(activeContactTeacher, data.contact || {});
+        const stEl = document.getElementById("contactImportStatus");
+        if (stEl) stEl.textContent = `已录入 ${Object.keys(contactsCache).length} 位教师联系方式`;
+        // Refresh profile card if currently viewing this teacher
+        if (window.state?.currentTeacher?.name === activeContactTeacher && window.openTeacherDetail) {
+          window.openTeacherDetail(activeContactTeacher);
+        }
+        showToast(`已保存 ${activeContactTeacher} 的联系方式`);
+      } catch (err) {
+        showToast(err.message || "保存失败");
+      }
+    });
+    document.getElementById("teacherContactBtn")?.addEventListener("click", () => {
+      const tName = window.state?.currentTeacher?.name;
+      if (tName) openTeacherContactModal(tName);
+    });
+    const ctImportFile = document.getElementById("contactImportFile");
+    document.getElementById("contactImportBtn")?.addEventListener("click", () => ctImportFile?.click());
+    ctImportFile?.addEventListener("change", async () => {
+      const f = ctImportFile.files?.[0];
+      if (!f) return;
+      ctImportFile.value = "";
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await fetch("/api/contacts/import", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "导入失败");
+        await loadAllContacts();
+        showToast(`通讯录导入成功：新增 ${data.imported_count} 位，更新 ${data.updated_count} 位（共 ${data.total_contacts} 位）`);
+      } catch (err) {
+        showToast(err.message || "导入失败");
+      }
     });
     const closeTheme = () => themeMask.classList.add("hidden");
     document.getElementById("themeCloseBtn")?.addEventListener("click", closeTheme);

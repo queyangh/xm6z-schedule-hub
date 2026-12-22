@@ -2317,3 +2317,64 @@ html, body {
   .dw-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
   .dw-name { font-size: 12.5px; }
 }
+
+/* ==================== CONTACT MODAL & TOOLTIP ==================== */
+.cm-meta {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  margin: 6px 0 10px;
+}
+
+.cm-quick-card {
+  background: var(--brand-soft);
+  border: 1px solid rgba(27, 59, 95, 0.16);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13.5px;
+}
+
+.cm-phone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cm-phone-num {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--brand);
+  letter-spacing: 0.4px;
+}
+
+.cm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.cm-field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cm-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-bottom: 3px;
+}
+
+.teacher-link {
+  cursor: pointer;
+  text-decoration: underline dotted rgba(0, 0, 0, 0.3);
+  text-underline-offset: 2px;
+}
+
+.teacher-link:hover {
+  text-decoration: underline solid currentColor;
+}
